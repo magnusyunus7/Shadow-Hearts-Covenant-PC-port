@@ -1477,7 +1477,7 @@ index d0fc95d56eca41c42f908ba4b2a0981be3ae6c24..b8884924603b3f937151b317d4c73234
                          inst.rd, inst.rt, inst.rt, shuffle_pattern);
                  }
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 589d76850a7e3c9b99eea17d66ba0a8cad7d3f24..42f8470f4b6528d78945b5d7c3313e457be9e1cc 100644
+index 589d76850a7e3c9b99eea17d66ba0a8cad7d3f24..d27d16676149ddcb90394f56ad4104680d0da185 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -469,6 +469,26 @@ if(PS2X_ENABLE_RUNNER_UNITY_BUILD)
@@ -1507,12 +1507,14 @@ index 589d76850a7e3c9b99eea17d66ba0a8cad7d3f24..42f8470f4b6528d78945b5d7c3313e45
  if(PS2X_ENABLE_RUNNER_PCH)
      set(PS2X_RUNNER_PCH_HEADERS
          "${CMAKE_CURRENT_SOURCE_DIR}/include/ps2_runtime_macros.h"
-@@ -499,6 +519,8 @@ endif()
+@@ -499,6 +519,10 @@ endif()
  
  if(MSVC)
      target_compile_options(ps2EntryRunner PRIVATE /FS)
 +    # Linker map so host profiler offsets (PS2X_PROFILE) can be resolved to functions.
 +    target_link_options(ps2EntryRunner PRIVATE /MAP)
++    # Large recompiled EE routines run on the game thread and can use more than 1 MiB.
++    target_link_options(ps2EntryRunner PRIVATE /STACK:33554432)
  endif()
  
  target_include_directories(ps2_runtime PUBLIC
@@ -1565,6 +1567,35 @@ index a42b1ba9e18028b6c02ce432e9353a2e6458bb22..aeb96724f6476ef1fc731b03dc9a6280
      depth()--;
      for (int i = 0; i < depth(); ++i)
          log_stream() << '\t';
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 0485d500608d302758ceacbb6cf5b8bebe542dba..d155244cfb6cd6f6c6de5d0bc541cd5a96dc38a0 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -832,6 +832,15 @@ inline __m128i ps2_u64_to_epi64_pair(uint64_t value)
+ #define PS2_PMFHL_LH(hi, lo) _mm_shuffle_epi32(_mm_packs_epi32(ps2_u64_to_epi64_pair(lo), ps2_u64_to_epi64_pair(hi)), _MM_SHUFFLE(3, 1, 2, 0))
+ #define PS2_PMFHL_SH(hi, lo) _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_packs_epi32(ps2_u64_to_epi64_pair(lo), ps2_u64_to_epi64_pair(hi)), _MM_SHUFFLE(3, 1, 2, 0)), _MM_SHUFFLE(3, 1, 2, 0))
+ 
++inline int32_t ps2_fpu_cvt_w_s(float value)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(value);
++    // Magnitudes below 2^31 can be truncated with a signed cast.
++    if ((bits & 0x7fffffffu) < 0x4f000000u)
++        return static_cast<int32_t>(value);
++    return (bits & 0x80000000u) ? INT32_MIN : INT32_MAX;
++}
++
+ // FPU (COP1) operations
+ #define FPU_SET_ACC(ctx, res) (ctx->f_acc = res)
+ #define FPU_ADD_S(a, b) ps2_fadd((float)(a), (float)(b))
+@@ -853,7 +862,7 @@ inline __m128i ps2_u64_to_epi64_pair(uint64_t value)
+ #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
+ #define FPU_CVT_S_W(a) ((float)(int32_t)(a))
+ #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
+-#define FPU_CVT_W_S(a) ((int32_t)nearbyintf((float)(a)))
++#define FPU_CVT_W_S(a) ps2_fpu_cvt_w_s((float)(a))
+ #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
+ #define FPU_C_F_S(a, b) (0)
+ #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
 diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
 index f247ff998daaa9fec3c1569cafa75a09619e17cc..0ca4e58bc1e4bb54e962791d6b17e03836ea212f 100644
 --- a/ps2xRuntime/include/runtime/ee_scheduler.h
@@ -3386,7 +3417,7 @@ index 0000000000000000000000000000000000000000..a4d2ceb37d7b41cce77fc1db9f84385a
 +
 +PS2_REGISTER_GAME_OVERRIDE("Shadow Hearts: Covenant (USA)", "SLUS_210.41", 0x00200008u, 0u, &shc_usa::apply)
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
-index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792e0ad0f4b 100644
+index f0ad5070b42f89c6c697c906e93f59cebf2ba904..50c108600b3497e88a6a607a96d34a4332f34d1d 100644
 --- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 @@ -7,7 +7,9 @@
@@ -3561,15 +3592,14 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
          {
              fbrgba = Rgba5551ToRgba8888(fbrgba);
          }
-@@ -909,29 +985,18 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+@@ -909,29 +985,19 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
          return;
      }
  
 -    bool zpass = false;
 -    uint32_t storedZ = 0u;
 -    switch (ztestMethod)
-+    if (!depthAlreadyTested)
-     {
+-    {
 -    case 0:
 -        zpass = false;
 -        break;
@@ -3587,7 +3617,9 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
 -    }
 -
 -    if (!zpass)
--    {
++    const bool depthTestEnabled = (ctx.test & (1ull << 16)) != 0u;
++    if (depthTestEnabled && !depthAlreadyTested)
+     {
 -        return;
 +        const uint32_t ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
 +        if (ztestMethod == 0u)
@@ -3602,7 +3634,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      }
  
      if (writeMask.writesFramebuffer())
-@@ -998,7 +1063,7 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+@@ -998,7 +1064,7 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
          }
  
          // format conversion
@@ -3611,7 +3643,16 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
          {
              pixel = Rgba8888ToRgba5551(pixel);
          }
-@@ -1033,21 +1098,22 @@ uint32_t GSCpuBackend::LookupCLUT(const GSDrawState &state,
+@@ -1006,7 +1072,7 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+         WriteVramUnlocked(fpsm, fbp, fbw, x, y, pixel);
+     }
+ 
+-    if (writeMask.writeDepth && !ctx.zbuf.zmask)
++    if (depthTestEnabled && writeMask.writeDepth && !ctx.zbuf.zmask)
+     {
+         WriteVramUnlocked(zpsm, zbp, fbw, x, y, z);
+     }
+@@ -1033,21 +1099,22 @@ uint32_t GSCpuBackend::LookupCLUT(const GSDrawState &state,
          clutIndex = block + (sourceIndex & 0x0Fu);
      }
  
@@ -3637,7 +3678,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      default:
          break;
      }
-@@ -1083,12 +1149,11 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
+@@ -1083,12 +1150,11 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
          texVf = t * invQ * static_cast<float>(texH);
      }
  
@@ -3653,7 +3694,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
  
          switch (tex.psm)
          {
-@@ -1107,7 +1172,17 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
+@@ -1107,7 +1173,17 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
          case GS_PSM_T4:
          case GS_PSM_T4HL:
          case GS_PSM_T4HH:
@@ -3672,7 +3713,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
          }
  
          return 0xFFFF00FFu;
-@@ -1115,7 +1190,7 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
+@@ -1115,7 +1191,7 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
  
      if (!state.linearFilter)
      {
@@ -3681,7 +3722,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      }
  
      const float sampleU = texUf - 0.5f;
-@@ -1127,36 +1202,14 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
+@@ -1127,36 +1203,14 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
      const float fx = sampleU - static_cast<float>(u0);
      const float fy = sampleV - static_cast<float>(v0);
  
@@ -3726,7 +3767,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
  }
  
  void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
-@@ -1236,6 +1289,8 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
+@@ -1236,6 +1290,8 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
  
          for (int y = drawY0; y <= drawY1; ++y)
          {
@@ -3735,7 +3776,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
              float ty = (static_cast<float>(y - unclippedY0) + 0.5f) / spriteH;
              float texVf = v0f + (v1f - v0f) * ty;
  
-@@ -1270,8 +1325,12 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
+@@ -1270,8 +1326,12 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
      else
      {
          for (int y = drawY0; y <= drawY1; ++y)
@@ -3748,7 +3789,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      }
  }
  
-@@ -1282,6 +1341,16 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
+@@ -1282,6 +1342,17 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
      const GSVertex &v1 = batch.vertices[1];
      const GSVertex &v2 = batch.vertices[2];
      const auto &ctx = state.context;
@@ -3757,7 +3798,8 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
 +        const char *value = std::getenv("PS2X_GS_EARLY_DEPTH");
 +        return !value || value[0] != '0';
 +    }();
-+    const uint32_t ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
++    const bool depthTestEnabled = (ctx.test & (1ull << 16)) != 0u;
++    const uint32_t ztestMethod = depthTestEnabled ? static_cast<uint32_t>((ctx.test >> 17) & 3u) : 1u;
 +    if (earlyDepth && ztestMethod == 0u)
 +        return;
 +    const u32 zbp = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
@@ -3765,7 +3807,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
  
      int ofx = ctx.xyoffset.ofx >> 4;
      int ofy = ctx.xyoffset.ofy >> 4;
-@@ -1311,10 +1380,66 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
+@@ -1311,10 +1382,66 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
      const float invAbsDenom = 1.0f / std::fabs(denom);
      constexpr float kEdgeEpsilon = 1.0e-4f;
  
@@ -3833,7 +3875,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
          {
              float px = static_cast<float>(x) + 0.5f;
  
-@@ -1325,7 +1450,15 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
+@@ -1325,7 +1452,15 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
              if (w0 < -kEdgeEpsilon || w1 < -kEdgeEpsilon || w2 < -kEdgeEpsilon)
                  continue;
  
@@ -3850,7 +3892,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
  
              uint8_t r, g, b, a;
              if (state.prim.iip)
-@@ -1388,7 +1521,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
+@@ -1388,7 +1523,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
              }
  
              const uint8_t fog = clampU8(static_cast<int>(v0.fog * w0 + v1.fog * w1 + v2.fog * w2));
@@ -3859,7 +3901,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
          }
      }
  }
-@@ -1490,6 +1623,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+@@ -1490,6 +1625,7 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
      const uint8_t dpsm = m_transfer.bitbltbuf.dpsm;
      const uint32_t rrw = m_transfer.trxreg.rrw;
      const uint32_t dsax = m_transfer.trxpos.dsax;
@@ -3867,7 +3909,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      uint32_t offset = 0u;
  
      auto advancePixel = [&](uint32_t count)
-@@ -1505,8 +1639,13 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+@@ -1505,8 +1641,13 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
              return;
          }
  
@@ -3883,7 +3925,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
      };
  
      while (offset < sizeBytes && m_transferState.direction == 0u)
-@@ -1563,17 +1702,14 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+@@ -1563,17 +1704,14 @@ void GSCpuBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
          {
              const uint8_t packed = data[offset++];
              const uint32_t firstPixel = m_transferState.copiedPixels;
@@ -3907,7 +3949,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
              }
              advancePixel(std::min<uint32_t>(2u, m_transferState.totalPixels - firstPixel));
              break;
-@@ -1848,13 +1984,20 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+@@ -1848,13 +1986,20 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
      // Snapshot local memory under the backend lock, then perform the expensive
      // display conversion without holding the producer-side raster lock.
      thread_local std::vector<uint8_t> snapshot;
@@ -3932,7 +3974,7 @@ index f0ad5070b42f89c6c697c906e93f59cebf2ba904..f7b6d7ff9ec8dfe4068be03ef76cb792
  }
  
  PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)
-@@ -1899,7 +2042,16 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+@@ -1899,7 +2044,16 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
          if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
              return false;
  
@@ -7244,10 +7286,27 @@ index 69742546fe840ca18a1a73bba2421d00499e1174..350f3582bcdf0983a6c0da4136b152da
              reportReservedInstruction(true, instr);
              return;
 diff --git a/ps2xTest/src/ps2_float_semantics_tests.cpp b/ps2xTest/src/ps2_float_semantics_tests.cpp
-index 2866d2bff38f63bc1049d4b94d487b019ae1b7c4..d00293be4f313b4da40af8e95182c4d51cbbac76 100644
+index 2866d2bff38f63bc1049d4b94d487b019ae1b7c4..5edb0ecc55b4088f35d7fe88e764f855f4799fda 100644
 --- a/ps2xTest/src/ps2_float_semantics_tests.cpp
 +++ b/ps2xTest/src/ps2_float_semantics_tests.cpp
-@@ -210,7 +210,7 @@ void register_ps2_float_semantics_tests()
+@@ -178,6 +178,16 @@ void register_ps2_float_semantics_tests()
+             t.Equals(bitsOf(FPU_SQRT_S(-0.0f)), bitsOf(0.0f), "sqrt(-0) should be +0");
+         });
+ 
++        tc.Run("FPU CVT.W.S truncates toward zero and saturates out of range", [](TestCase &t)
++        {
++            t.Equals(FPU_CVT_W_S(7.96f), 7, "collision cell index should truncate to 7");
++            t.Equals(FPU_CVT_W_S(-7.96f), -7, "negative inputs should truncate toward zero");
++            t.Equals(FPU_CVT_W_S(2147483520.0f), 2147483520, "largest in-range float should convert exactly");
++            t.Equals(FPU_CVT_W_S(2147483648.0f), INT32_MAX, "positive overflow should saturate");
++            t.Equals(FPU_CVT_W_S(-2147483648.0f), INT32_MIN, "negative limit should convert exactly");
++            t.Equals(FPU_CVT_W_S(floatOf(0xffc00000u)), INT32_MIN, "negative extended values should saturate by sign");
++        });
++
+         tc.Run("VU vector ADD/SUB/MUL follow the same rules in every lane", [](TestCase &t)
+         {
+             // _mm_set_ps lists lanes 3..0
+@@ -210,7 +220,7 @@ void register_ps2_float_semantics_tests()
              t.Equals(laneBits(flushed, 3), bitsOf(0.5f), "lane 3: 1 * 0.5 should be 0.5");
          });
  
@@ -7256,7 +7315,7 @@ index 2866d2bff38f63bc1049d4b94d487b019ae1b7c4..d00293be4f313b4da40af8e95182c4d5
          {
              CodeGenerator gen({}, {});
  
-@@ -220,6 +220,10 @@ void register_ps2_float_semantics_tests()
+@@ -220,6 +230,10 @@ void register_ps2_float_semantics_tests()
                       "DIV.S should write fs / ft to fd but got: " + div);
              t.IsTrue(div.find("INFINITY") == std::string::npos, "DIV.S must not produce IEEE infinity but got: " + div);
  
@@ -7267,6 +7326,38 @@ index 2866d2bff38f63bc1049d4b94d487b019ae1b7c4..d00293be4f313b4da40af8e95182c4d5
              const std::string rsqrt = gen.translateInstruction(makeCop1S(COP1_S_RSQRT, 2, 3, 4));
              t.IsTrue(rsqrt.find("ctx->f[2] = FPU_RSQRT_S(ctx->f[3], ctx->f[4])") != std::string::npos,
                       "RSQRT.S should compute fs / sqrt(ft) but got: " + rsqrt);
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 113cc88813c5dd65c2d0e3f8ac6708c982891695..0cdbd1b3c04b1950220cc203e25ff4938f9a685a 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -3778,6 +3778,27 @@ void register_ps2_gs_tests()
+                      "RGB_ONLY-as-FB_ONLY should preserve CT16 depth");
+         });
+ 
++        tc.Run("GS disabled depth testing writes color and preserves depth", [](TestCase &t)
++        {
++            constexpr uint32_t kInitialColor = 0xAB030201u;
++            constexpr uint32_t kInitialDepth = 0x11111111u;
++            const GsPixelTestResult disabled =
++                drawGsPixelForTests(GS_PSM_CT32, 0ull, false,
++                                    kInitialColor, kInitialDepth, 0x80u);
++            t.Equals(disabled.framebuffer, 0x80563412u,
++                     "ZTE=0 should draw even when ZTST encodes NEVER");
++            t.Equals(disabled.depth, kInitialDepth,
++                     "ZTE=0 should preserve depth even when ZMSK is clear");
++
++            const GsPixelTestResult never =
++                drawGsPixelForTests(GS_PSM_CT32, 1ull << 16, false,
++                                    kInitialColor, kInitialDepth, 0x80u);
++            t.Equals(never.framebuffer, kInitialColor,
++                     "ZTE=1 with ZTST=NEVER should preserve color");
++            t.Equals(never.depth, kInitialDepth,
++                     "ZTE=1 with ZTST=NEVER should preserve depth");
++        });
++
+         tc.Run("GS ZMSK suppresses depth without suppressing framebuffer writes", [](TestCase &t)
+         {
+             constexpr uint64_t kTest =
 diff --git a/ps2xTest/src/ps2_runtime_expansion_tests.cpp b/ps2xTest/src/ps2_runtime_expansion_tests.cpp
 index 4772f3fb772deec963ded9e93fc82d116f1ed441..ac4d4f15e83fd0aec0c6922f2c343a6882a4cdde 100644
 --- a/ps2xTest/src/ps2_runtime_expansion_tests.cpp

@@ -254,7 +254,6 @@ stubs = [
   "__malloc_unlock@0x00231B78",
   "_printf_r@0x00232BE0",
   "printf@0x00232C40",
-  "rand@0x00232CC8",
   "_realloc_r@0x00232D90",
   "strcasecmp@0x00233938",
   "strcat@0x00233A10",
@@ -271,6 +270,7 @@ stubs = [
 # Guest functions without runtime handlers that may be referenced by address.
 # PS2Recomp keeps their guest implementation and exposes exact callable entries.
 entry_points = [
+  "sub_00232CC8@0x00232CC8",
   "static_ctor_00437300@0x00437300",
   "static_ctor_00437310@0x00437310",
   "static_ctor_00437360@0x00437360",

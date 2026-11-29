@@ -181,6 +181,7 @@ entry_points = [
   "ovl_entry_0051E570@0x0051E570",
   "ovl_entry_00520130@0x00520130",
   "ovl_entry_00520560@0x00520560",
+  "ovl_entry_00520DA0@0x00520DA0",
   "ovl_entry_00521140@0x00521140",
   "ovl_entry_00530D80@0x00530D80",
   "ovl_entry_00530E10@0x00530E10",

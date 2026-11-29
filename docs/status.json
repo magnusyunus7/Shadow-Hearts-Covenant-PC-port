@@ -1,20 +1,20 @@
 {
-  "updated": "2026-11-27",
+  "updated": "2026-11-29",
   "milestones": [
     {"name": "Boots (disclaimer + title logo)", "state": "done"},
     {"name": "Pre-room story movie", "state": "done", "note": "picture and playback verified"},
     {"name": "Title screen + New Game", "state": "done"},
     {"name": "First in-engine 3D scene", "state": "done", "note": "room plays through with improved character animation"},
     {"name": "Post-room story scene", "state": "done", "note": "1915 movie playback verified"},
-    {"name": "Walk around the first area", "state": "todo"},
-    {"name": "First battle", "state": "todo"},
+    {"name": "Walk around the first area", "state": "done", "note": "Apoina Tower movement verified"},
+    {"name": "First battle", "state": "done", "note": "Battle Basics advances and returns to the tower"},
     {"name": "Save and load (memory card)", "state": "todo"},
     {"name": "Disc 2", "state": "todo"},
     {"name": "Ending", "state": "todo"}
   ],
   "systems": [
     {"name": "Game code (recompiled)", "state": "done", "note": "main + 3 overlays + ZMAIN bank"},
-    {"name": "Graphics (GS / VU1)", "state": "partial", "note": "room character animation and hair verified"},
+    {"name": "Graphics (GS / VU1)", "state": "partial", "note": "room animation and hair verified, persistent pause overlay fixed"},
     {"name": "Movies (MPEG)", "state": "partial", "note": "story movies before and after the first room play"},
     {"name": "Input", "state": "partial", "note": "keyboard verified; controller mapped, untested"},
     {"name": "Sound", "state": "partial", "note": "narration audible, full audio still unverified"},

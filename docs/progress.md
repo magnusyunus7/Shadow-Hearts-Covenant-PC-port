@@ -157,9 +157,35 @@ After the fix, the tested axes were within 0.02% of unit length in all three
 captures. All eight floating-point tests passed, and the Windows Release
 playtester confirmed that the hair looks right in the room cutscene.
 
+## Milestone 8 — walk around Apoina Tower and finish the first battle (2026-11-29)
+
+The Windows playtest reached playable Apoina Tower, cleared the Battle Basics
+stall after the first Judgment Ring attack, and returned to field gameplay
+after the first battle.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Stalled transition after the camera pan | An indirect call targeted an unregistered FIELD entry at `0x520da0`. | Register the entry in the FIELD overlay configuration. |
+| Faint “Skip Movie” overlay during gameplay | A Z comparison rejected the framebuffer refresh even though the game had disabled the depth test. | Gate the comparison and depth writes on GS TEST.ZTE. |
+| Character animates in place | Rounding CVT.W.S to nearest selected the wrong collision grid cell. The validator then restored the previous position. | Truncate toward zero and saturate out-of-range inputs to the signed 32-bit limits. |
+| Host crash entering battle | A recompiled battle routine needed nearly 1 MiB of stack on its own. | Reserve 32 MiB for Windows runner threads through the linker. |
+| Battle load stuck on the transition image | The loader called the unregistered BATTLE entry at `0x5cf5c0`. | Register the entry and the adjacent jump routines in the BATTLE overlay configuration. |
+| Battle Basics stays on “Demonstration” after the first attack | The host RNG stub produced 15-bit draws for code that scales a 31-bit value. Nicolai could not find a valid position to continue the tutorial. | Recompile the original guest RNG at `0x232cc8` and register its resume address. |
+
+A GIF replay verified the framebuffer refresh, and all 74 GS tests passed.
+The collision validator accepted 25 saved test cases across five captures
+after the conversion fix, and all nine floating-point tests passed.
+An offline dispatch check verified the argument adjustment and return path
+for the eight added BATTLE entries.
+
+The guest RNG matched all 64 reference draws. With the stalled battle state
+loaded, the old stub produced no valid positions across seven updates.
+The restored guest routine found five positions on the first update.
+The playtest then passed the stall and reached the FIELD overlay again.
+
 ## Next
 
-* Play past the camera pan into the first controllable area and verify the first battle.
+* Verify saving and loading at the first Apoina Tower save point.
 * Improve performance in busy scenes. Use the captured camera pan to check further
   changes to VU1 instruction execution.
 * Check the delay before the title screen accepts input.
