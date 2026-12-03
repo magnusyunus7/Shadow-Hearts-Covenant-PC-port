@@ -8,7 +8,7 @@
     {"name": "Post-room story scene", "state": "done", "note": "1915 movie playback verified"},
     {"name": "Walk around the first area", "state": "done", "note": "Apoina Tower movement verified"},
     {"name": "First battle", "state": "done", "note": "Battle Basics advances and returns to the tower"},
-    {"name": "Save and load (memory card)", "state": "todo"},
+    {"name": "Save and load (memory card)", "state": "done", "note": "saved and reloaded at Apoina Tower"},
     {"name": "Disc 2", "state": "todo"},
     {"name": "Ending", "state": "todo"}
   ],
@@ -19,6 +19,6 @@
     {"name": "Input", "state": "partial", "note": "keyboard verified; controller mapped, untested"},
     {"name": "Sound", "state": "partial", "note": "narration audible, full audio still unverified"},
     {"name": "Speed", "state": "partial", "note": "busy cutscene median rose from 4.59 to 5.28 uploads per second"},
-    {"name": "Memory card", "state": "todo"}
+    {"name": "Memory card", "state": "done", "note": "game save and load verified"}
   ]
 }

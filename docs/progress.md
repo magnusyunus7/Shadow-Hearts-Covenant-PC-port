@@ -183,11 +183,42 @@ loaded, the old stub produced no valid positions across seven updates.
 The restored guest routine found five positions on the first update.
 The playtest then passed the stall and reached the FIELD overlay again.
 
+## Milestone 9 — save and reload in Apoina Tower (2026-11-29)
+
+The Windows playtester confirmed that saving at the first Apoina Tower save point
+and loading the resulting slot both worked. The runtime wrote the save slot and
+its supporting memory-card files to the emulated card.
+
+## Milestone 10 — faster VU1 and battle fixes in the experimental build (2026-12-03)
+
+This work runs in a separate experimental Windows build. It is not yet part of
+the port patch in this repository.
+
+| Area | Finding | Change |
+|---|---|---|
+| VU1 speed | Interpreting each VU1 microprogram limited busy scenes. | Translate the game's 15 captured VU1 programs to C++ ahead of time and run VU1 on its own thread. Untranslated programs fall back to the interpreter. |
+| Yuri soft-lock | After three ring hits on a surviving enemy, the attack handler at `0x6c6730` waited for a third hit event that never arrived. Recovery for this stall existed only for Fusion. | Apply the same recovery to every battle command. |
+| Judgment Ring speed | The runtime reported GS revision 0 in `GS_CSR`. The game then programmed EE Timer 0 at about 4,422 Hz instead of about 983 Hz, so its game clock and the ring needle ran 4.5 times too fast. | Report GS ID `0x55` and revision `0x1B`, as retail hardware does. |
+
+The translated programs matched the interpreter bit for bit on four VU1 replay
+captures, and a randomized comparison found no differences. Replays ran 4.1 to
+4.35 times faster than the earlier VU1 shortcut build. Field roaming rose from
+3–12 to 16–21 frames per second.
+
+The playtester confirmed that Yuri's three-hit attack no longer locks the battle.
+In an offline run, the game clock advanced 16.4 ticks per vblank with the GS
+revision fix, down from 73.7. The ring speed still needs an in-game check.
+
+Battles still run below full speed, typically 10–40 vblanks per second. A
+profile of a heavy battle stretch showed the VU1 thread blocked about a quarter
+of the time on a full GS queue, so the GS pipeline is the next bottleneck.
+
 ## Next
 
-* Verify saving and loading at the first Apoina Tower save point.
-* Improve performance in busy scenes. Use the captured camera pan to check further
-  changes to VU1 instruction execution.
+* Check the Judgment Ring speed in game, then fold the VU1 thread, translated
+  programs, attack recovery and GS revision fix into the port patch.
+* Speed up the GS pipeline in battles.
+* Finish Apoina Tower and verify the world-map transition into Domremy.
 * Check the delay before the title screen accepts input.
-* Verify audio beyond the narration, controller input, and memory-card use.
+* Verify audio beyond the narration and controller input.
 * Address remaining oversized generated functions and unresolved jump tables.

@@ -4,9 +4,9 @@
 <text x="876" y="44" fill="#8b949e" font-size="13" text-anchor="end">updated 2026-11-29 - green = done, amber = partial (counts half), grey = not yet</text>
 <rect x="24" y="70" width="852" height="346" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="102" fill="#e6edf3" font-size="20" font-weight="600">Story milestones</text>
-<text x="856" y="102" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">70%</text>
+<text x="856" y="102" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">80%</text>
 <rect x="44" y="114" width="812" height="10" rx="5" fill="#21262d"/>
-<rect x="44" y="114" width="568.4" height="10" rx="5" fill="#3fb950"/>
+<rect x="44" y="114" width="649.6" height="10" rx="5" fill="#3fb950"/>
 <circle cx="52" cy="147" r="6" fill="#3fb950"/>
 <text x="68" y="152" fill="#e6edf3" font-size="14">Boots (disclaimer + title logo)</text>
 <text x="856" y="152" fill="#8b949e" font-size="13" text-anchor="end">done</text>
@@ -28,9 +28,9 @@
 <circle cx="52" cy="303" r="6" fill="#3fb950"/>
 <text x="68" y="308" fill="#e6edf3" font-size="14">First battle</text>
 <text x="856" y="308" fill="#8b949e" font-size="13" text-anchor="end">done - Battle Basics advances and returns to the tower</text>
-<circle cx="52" cy="329" r="6" fill="#484f58"/>
+<circle cx="52" cy="329" r="6" fill="#3fb950"/>
 <text x="68" y="334" fill="#e6edf3" font-size="14">Save and load (memory card)</text>
-<text x="856" y="334" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
+<text x="856" y="334" fill="#8b949e" font-size="13" text-anchor="end">done - saved and reloaded at Apoina Tower</text>
 <circle cx="52" cy="355" r="6" fill="#484f58"/>
 <text x="68" y="360" fill="#e6edf3" font-size="14">Disc 2</text>
 <text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
@@ -39,9 +39,9 @@
 <text x="856" y="386" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
 <rect x="24" y="432" width="852" height="268" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="464" fill="#e6edf3" font-size="20" font-weight="600">Systems</text>
-<text x="856" y="464" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">50%</text>
+<text x="856" y="464" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">64%</text>
 <rect x="44" y="476" width="812" height="10" rx="5" fill="#21262d"/>
-<rect x="44" y="476" width="406.0" height="10" rx="5" fill="#3fb950"/>
+<rect x="44" y="476" width="522.0" height="10" rx="5" fill="#3fb950"/>
 <circle cx="52" cy="509" r="6" fill="#3fb950"/>
 <text x="68" y="514" fill="#e6edf3" font-size="14">Game code (recompiled)</text>
 <text x="856" y="514" fill="#8b949e" font-size="13" text-anchor="end">done - main + 3 overlays + ZMAIN bank</text>
@@ -60,7 +60,7 @@
 <circle cx="52" cy="639" r="6" fill="#d29922"/>
 <text x="68" y="644" fill="#e6edf3" font-size="14">Speed</text>
 <text x="856" y="644" fill="#8b949e" font-size="13" text-anchor="end">partial - busy cutscene median rose from 4.59 to 5.28 uploads per second</text>
-<circle cx="52" cy="665" r="6" fill="#484f58"/>
+<circle cx="52" cy="665" r="6" fill="#3fb950"/>
 <text x="68" y="670" fill="#e6edf3" font-size="14">Memory card</text>
-<text x="856" y="670" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
+<text x="856" y="670" fill="#8b949e" font-size="13" text-anchor="end">done - game save and load verified</text>
 </svg>
