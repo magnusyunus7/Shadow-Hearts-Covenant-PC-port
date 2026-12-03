@@ -15,6 +15,7 @@
 !/patches/
 !/scripts/
 !/screenshots/
+!/live/
 
 # ---------------------------------------------------------------------
 #  Safety net inside the tracked folders: never game data or anything

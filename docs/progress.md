@@ -213,11 +213,31 @@ Battles still run below full speed, typically 10–40 vblanks per second. A
 profile of a heavy battle stretch showed the VU1 thread blocked about a quarter
 of the time on a full GS queue, so the GS pipeline is the next bottleneck.
 
+## Milestone 11 — Judgment Ring at original speed (2026-12-03)
+
+With only the GS revision fix, the field played in slow motion. The game uses its
+1 kHz clock to keep motion at the right speed when frames drop. That clock counted
+emulated time, and the emulator reached only 15–40 of 60 vblanks per second.
+
+Timer 0 still advances only with emulated cycles, so its interrupts stay tied to
+emulated execution. Each cycle now counts k times, where k is the ratio of host
+time to emulated time over the last 100 ms, limited to 1–6. At full speed k is 1.
+Firing Timer 0 interrupts directly on host time was rejected: a new interrupt was
+always due when the previous handler returned, and the main thread never ran.
+
+In an offline run, the clock advanced 916 ticks per real second against a target
+of 983 while RAM captures slowed the frames. The playtester confirmed that the
+ring now spins at its original speed and that field motion is normal.
+
+The GS revision and Timer 0 changes are now in the port patch. The `live/` folder
+records the sources of the other hand-built objects in the playable build, along
+with the scripts that patch the generated game code. It does not include
+recompiled game code or translated VU1 programs.
+
 ## Next
 
-* Check the Judgment Ring speed in game, then fold the VU1 thread, translated
-  programs, attack recovery and GS revision fix into the port patch.
 * Speed up the GS pipeline in battles.
+* Check the translated VU1 programs in a real battle (`--verify-key`).
 * Finish Apoina Tower and verify the world-map transition into Domremy.
 * Check the delay before the title screen accepts input.
 * Verify audio beyond the narration and controller input.

@@ -25,6 +25,8 @@ patches/           Patch for PS2Recomp (base commit e563698): runtime + IOP fixe
 scripts/           Pipeline scripts (Python 3; `pip install rabbitizer`)
 scripts/research/  One-off analysis helpers kept for reference
 docs/              Findings and progress log
+live/              Sources of the hand-linked playable build (Vulkan GS, VU1 thread and
+                   translation, battle fixes); see live/README.md
 screenshots/
 ```
 

@@ -4939,7 +4939,7 @@ index 6bd1835ce5786784904ebf6ef49bfa8bb4dfbb73..a149992618472952ad806b43b82c93e4
      {
          return !runtime || runtime->canBindIopRpc(sid);
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75265c20bd 100644
+index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..f566c531be02e0ad897eeae8af76666c3e28a3cd 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
 @@ -1,3 +1,5 @@
@@ -4948,13 +4948,14 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
  #include "runtime/ps2_memory.h"
  #include "runtime/ps2_address.h"
  #include "runtime/gs/gs_frontend.h"
-@@ -8,6 +10,119 @@
+@@ -8,6 +10,120 @@
  #include <stdexcept>
  #include <algorithm>
  #include <string>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <mutex>
++#include <chrono>
 +
 +// Diagnostic: raw GIF packet capture (started by the runner's F9 GS snapshot).
 +// Each record: "GIFP", u32 path (1-3 = PATH1-3, 4 = native packed DMA), u32 size, bytes.
@@ -5068,10 +5069,117 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
  #include <vector>
  
  namespace
-@@ -402,6 +517,10 @@ bool PS2Memory::initialize(size_t ramSize)
+@@ -127,6 +243,23 @@ namespace
+         } while (!csr.compare_exchange_weak(expected, desired));
+     }
+ 
++    // GS_CSR bits 16..31 are the read-only REV and ID fields. Retail consoles report ID 0x55 and a
++    // revision of 7 or more (PCSX2 reports 0x1B). With 0, Shadow Hearts (sub_00409B10 ->
++    // sub_00407FD0) takes its early-GS branch and programs EE Timer 0 with COMP 0x823 instead of
++    // 0x249F: its ~1 kHz game clock runs 4.5x fast, and with it the judgement ring needle.
++    // PS2X_GS_CSR_REV=0 restores the old behaviour (REV/ID read as written).
++    inline uint64_t gsCsrRead(uint64_t value)
++    {
++        static const bool fixed = []
++        {
++            const char *env = std::getenv("PS2X_GS_CSR_REV");
++            const bool on = !(env && env[0] == '0');
++            std::fprintf(stderr, "[gs-csr] REV/ID reads %s (PS2X_GS_CSR_REV)\n", on ? "0x55/0x1B like a retail console" : "as written (old)");
++            return on;
++        }();
++        return fixed ? (value & ~0xFFFF0000ull) | 0x551B0000ull : value;
++    }
++
+     // Same as writeCsrHalf but for a full 64-bit CSR write (bits 0..1 are still
+     // write-one-to-clear against the current value).
+     inline void writeCsrFull(std::atomic<uint64_t> &csr, uint64_t value)
+@@ -399,9 +532,93 @@ bool PS2Memory::initialize(size_t ramSize)
+     }
+ }
+ 
++namespace
++{
++    // Real-time-paced EE Timer 0 (PS2X_EE_TIMER_REALTIME, on unless =0).
++    // Shadow Hearts drives its ~1 kHz game clock (movement, effects, the battle judgement ring)
++    // from Timer 0 interrupts, and uses it to keep motion at the right speed when frames drop.
++    // Timer 0 counts emulated cycles, and the emulator often runs slower than the console
++    // (15-40 of 60 vblanks per second), so that clock - and everything on it - slowed down too.
++    // Timer 0 still advances only with emulated cycles (interrupts stay tied to emulated
++    // execution; host-time interrupts starved the main thread), but each cycle counts k times,
++    // where k = host time / emulated time over the last ~100 ms, clamped to [1, kRtMaxScale].
++    // At full speed k = 1 and the timer is exact.
++    constexpr uint64_t kRtWindowNs = 100000000u;   // re-measure the ratio every 100 ms of host time
++    constexpr uint64_t kRtSampleCycles = 16384u;   // read the host clock at most this often
++    constexpr uint64_t kRtMaxScale = 6u;
++    constexpr uint64_t kRtOne = 256u;               // k in 1/256 units
++
++    bool rtTimerEnabled()
++    {
++        static const bool on = []
++        {
++            const char *env = std::getenv("PS2X_EE_TIMER_REALTIME");
++            const bool enabled = !(env && env[0] == '0');
++            std::fprintf(stderr, "[ee-timer] Timer 0 %s (PS2X_EE_TIMER_REALTIME)" "\n",
++                         enabled ? "paced to host time (up to 6x when the emulator runs slow)" : "counts emulated cycles only (old)");
++            return enabled;
++        }();
++        return on;
++    }
++
++    uint64_t g_rtScale = kRtOne;
++    uint64_t g_rtScaleRemainder = 0u;
++    uint64_t g_rtPending = 0u;
++    uint64_t g_rtWindowCycles = 0u;
++    bool g_rtStarted = false;
++    std::chrono::steady_clock::time_point g_rtWindowStart{};
++
++    // Timer-0 cycles for eeCycles emulated cycles.
++    uint64_t rtTimerCycles(uint64_t eeCycles)
++    {
++        g_rtWindowCycles += eeCycles;
++        g_rtPending += eeCycles;
++        if (g_rtPending >= kRtSampleCycles)
++        {
++            g_rtPending = 0u;
++            const auto now = std::chrono::steady_clock::now();
++            if (!g_rtStarted)
++            {
++                g_rtStarted = true;
++                g_rtWindowStart = now;
++                g_rtWindowCycles = 0u;
++            }
++            else
++            {
++                const uint64_t ns = static_cast<uint64_t>(
++                    std::chrono::duration_cast<std::chrono::nanoseconds>(now - g_rtWindowStart).count());
++                if (ns >= kRtWindowNs)
++                {
++                    // host cycles = ns * 0.294912 (EE clock 294.912 MHz)
++                    const uint64_t hostCycles = ns * 294912u / 1000000u;
++                    uint64_t scale = g_rtWindowCycles ? hostCycles * kRtOne / g_rtWindowCycles : kRtOne;
++                    scale = std::clamp<uint64_t>(scale, kRtOne, kRtMaxScale * kRtOne);
++                    if (std::getenv("PS2X_EE_TIMER_DEBUG") && scale != g_rtScale)
++                        std::fprintf(stderr, "[ee-timer] scale %.2f" "\n", static_cast<double>(scale) / kRtOne);
++                    g_rtScale = scale;
++                    g_rtWindowStart = now;
++                    g_rtWindowCycles = 0u;
++                }
++            }
++        }
++        const uint64_t scaled = eeCycles * g_rtScale + g_rtScaleRemainder;
++        g_rtScaleRemainder = scaled % kRtOne;
++        return scaled / kRtOne;
++    }
++}
++
  void PS2Memory::resetEeTimers() noexcept
  {
      m_eeTimers = {};
++    g_rtScale = kRtOne;
++    g_rtScaleRemainder = 0u;
++    g_rtPending = 0u;
++    g_rtWindowCycles = 0u;
++    g_rtStarted = false;
 +    // The EE kernel keeps Timer 3 running as a free-running H-BLANK counter (its alarm time
 +    // base). Games read T3_COUNT directly as a clock without configuring it, so start it the
 +    // way the BIOS leaves it: count enabled (CUE), clock = H-BLANK (CLKS=3), no interrupts.
@@ -5079,7 +5187,58 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
  }
  
  uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
-@@ -1313,10 +1432,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -418,6 +635,8 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
+         gifStatIt->second &= ~kGifFqcMask;
+ 
+     uint32_t interruptMask = 0u;
++    const bool realtime = rtTimerEnabled();
++    const uint64_t rtCycles = realtime ? rtTimerCycles(eeCycles) : 0u;
+     for (size_t index = 0; index < m_eeTimers.size(); ++index)
+     {
+         EeTimer &timer = m_eeTimers[index];
+@@ -426,9 +645,10 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept
+             continue;
+         }
+ 
++        const uint64_t timerCycles = (realtime && index == 0u) ? rtCycles : eeCycles;
+         const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+-        const uint64_t wholeSeconds = eeCycles / kEeClockHz;
+-        const uint64_t remainingCycles = eeCycles % kEeClockHz;
++        const uint64_t wholeSeconds = timerCycles / kEeClockHz;
++        const uint64_t remainingCycles = timerCycles % kEeClockHz;
+         const uint64_t scaled = remainingCycles * clockHz + timer.clockRemainder;
+         const uint64_t ticks = wholeSeconds * clockHz + scaled / kEeClockHz;
+         timer.clockRemainder = scaled % kEeClockHz;
+@@ -516,7 +736,9 @@ uint64_t PS2Memory::cyclesUntilNextEeTimerInterrupt() const noexcept
+ 
+         const uint64_t clockHz = kEeTimerClockHz[timer.mode & kEeTimerModeClksMask];
+         const uint64_t numerator = eventTicks * kEeClockHz - timer.clockRemainder;
+-        const uint64_t cycles = (numerator + clockHz - 1u) / clockHz;
++        uint64_t cycles = (numerator + clockHz - 1u) / clockHz;
++        if (&timer == &m_eeTimers[0] && rtTimerEnabled())
++            cycles = (cycles * kRtOne + g_rtScale - 1u) / g_rtScale;
+         nearest = std::min(nearest, std::max<uint64_t>(1u, cycles));
+     }
+     return nearest;
+@@ -748,7 +970,7 @@ uint32_t PS2Memory::read32(uint32_t address)
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+         {
+-            uint64_t val = gs_regs.csr.load();
++            uint64_t val = gsCsrRead(gs_regs.csr.load());
+             return (uint32_t)(val >> (off * 8));
+         }
+         uint64_t *reg = gsRegPtr(gs_regs, address);
+@@ -795,7 +1017,7 @@ uint64_t PS2Memory::read64(uint32_t address)
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+         {
+-            return gs_regs.csr.load();
++            return gsCsrRead(gs_regs.csr.load());
+         }
+         uint64_t *reg = gsRegPtr(gs_regs, address);
+         return reg ? *reg : 0;
+@@ -1313,10 +1535,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
  
              if ((channelBase == 0x1000A000u || channelBase == 0x10009000u || channelBase == 0x10008000u) && (m_gsVRAM || channelBase == 0x10008000u))
              {
@@ -5107,7 +5266,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                      const bool scratch = isScratchpad(srcAddr);
                      PendingTransfer pt;
                      pt.fromScratchpad = scratch;
-@@ -1344,16 +1480,35 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1344,16 +1583,35 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                      uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
                      uint32_t asp = (chcr >> 4) & 0x3u;
                      const bool tieEnabled = (chcr & (1u << 7)) != 0u;
@@ -5146,7 +5305,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                          const uint8_t *base2;
                          uint32_t maxSz2;
                          if (scratch)
-@@ -1384,9 +1539,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1384,9 +1642,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
  
                      auto appendVifTagData = [&](uint32_t localTagAddr)
                      {
@@ -5158,7 +5317,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
  
                          const uint8_t *localBase = tagScratch ? m_scratchpad : m_rdram;
                          const uint32_t localMax = tagScratch ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
-@@ -1408,11 +1563,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1408,11 +1666,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                      while (tagsProcessed < kMaxChainTags)
                      {
                          const uint32_t currentTagAddr = tagAddr;
@@ -5173,7 +5332,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                          }
                          catch (...)
                          {
-@@ -1438,7 +1594,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1438,7 +1697,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                          uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
                          uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
                          const bool irq = ((tag >> 31) & 0x1ull) != 0ull;
@@ -5182,7 +5341,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                          lastTagUpper = static_cast<uint32_t>((tag >> 16) & 0xFFFFu);
                          ++tagsProcessed;
  
-@@ -1450,26 +1606,26 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1450,26 +1709,26 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                          {
                          case 0:
                              dataAddr = addr;
@@ -5216,7 +5375,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                                  if (asp == 0u)
                                  {
                                      asr0 = retAddr;
-@@ -1484,7 +1640,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1484,7 +1743,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                              tagAddr = addr;
                              break;
                          case 6:
@@ -5225,7 +5384,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                              if (asp == 2u)
                              {
                                  tagAddr = asr1;
-@@ -1501,7 +1657,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1501,7 +1760,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                              }
                              break;
                          case 7:
@@ -5234,7 +5393,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                              endChain = true;
                              break;
                          default:
-@@ -1510,6 +1666,50 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1510,6 +1769,50 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                              break;
                          }
  
@@ -5285,7 +5444,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                          if (transferTagData)
                              appendVifTagData(currentTagAddr);
  
-@@ -1521,6 +1721,16 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1521,6 +1824,16 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                              break;
                      }
  
@@ -5302,7 +5461,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
                      m_ioRegisters[channelBase + 0x30] = tagAddr;
                      m_ioRegisters[channelBase + 0x40] = asr0;
                      m_ioRegisters[channelBase + 0x50] = asr1;
-@@ -1947,6 +2157,7 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
+@@ -1947,6 +2260,7 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
  {
      if (!data || sizeBytes < 16)
          return;
@@ -5310,7 +5469,7 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
  
      if (pathId == GifPathId::Path3)
      {
-@@ -2247,6 +2458,7 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS &gs, uint32_t tadr, uint32_t c
+@@ -2247,6 +2561,7 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS &gs, uint32_t tadr, uint32_t c
      const uint8_t *payload = nullptr;
      if (!resolveContiguous(tadr + 16u, payloadBytes, payload))
          return false;
@@ -5318,6 +5477,15 @@ index 37b6a4decc5865c7e51fbe9209ce46eafa6ccb27..a8426091fce9bd52d12be32919e47f75
      if (!gs.processNativePackedGIFPacket(payload, payloadBytes))
          return false;
  
+@@ -2308,7 +2623,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+         {
+-            return static_cast<uint32_t>((gs_regs.csr.load() >> (off * 8u)) & 0xFFFFFFFFull);
++            return static_cast<uint32_t>((gsCsrRead(gs_regs.csr.load()) >> (off * 8u)) & 0xFFFFFFFFull);
+         }
+         if (uint64_t *reg = gsRegPtr(gs_regs, address))
+         {
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 index 45cb9d267ec998c92f1951d3bc22e7d4c686851e..527142b375bc16f267a918aba2edb5f07b1dc525 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
