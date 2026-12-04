@@ -17,6 +17,8 @@ object, the script that patches the generated code is kept instead.
 | `GS_SHATTER.obj` | `gs-shatter/GS.cpp`, `field_snapshot.inc`, `build.py` | `src/lib/Kernel/Stubs/GS.cpp` | `sceGsSetDefStoreImage` block unit fix; recovers a blank screen-shatter readback |
 | `EeScheduler.obj` | `battle-stall/EeScheduler.cpp`, `battle_stall.h`, `scheduler_capture.inc`, `build.py` | `src/lib/Kernel/EeScheduler.cpp` | Battle stall watchdog that can save RAM on request |
 | `PS2_MEMORY.obj` | `memory/PS2_MEMORY.cpp` (flags: `PS2_MEMORY.rsp`) | `src/lib/ps2_memory.cpp` | VIF1/VU1/GIF worker thread (MTVU); retail GS revision in `GS_CSR`; EE Timer 0 paced to real time |
+| `PS2_MEMORY.obj` (shatter-fix build) | `capture/PS2_MEMORY.cpp`, `build_capture.py` | `memory/PS2_MEMORY.cpp` | Same, plus a longer F9 history: the VRAM and display registers at each of the last `PS2X_GSDUMP_HISTORY` flips (default 90) |
+| `shatter_signal.obj` | `shatter-fix/shatter_signal.cpp`, `build_shatterfix.py` | new | Battle-entry glass shatter: keeps the battle's "ready" signal until the effect can take it (see below) |
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
@@ -44,9 +46,28 @@ object, the script that patches the generated code is kept instead.
   and in-game verification against the interpreter.
 * `trace/trace_hook.cpp`: function-entry trace, judgement-ring probe and memory-write watch
   (`run-vuaot-test.cmd --trace`). `ring_burst.py` analyses its RAM bursts.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches) and the shared
-  `run-vulkan-test.cmd`.
-* `link/vuaot-link.rsp`: the final link command, with local folders as placeholders.
+* `capture/flipview.cpp`: turns an F9 flip history (`<capture>.bin.flips`) into one PNG
+  per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
+* `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
+  live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-shatterfix-test.cmd`
+  (the current playable build; `--no-fix` turns the shatter fix off), `run-capture-test.cmd`
+  (vuaot with the long F9 history) and the shared `run-vulkan-test.cmd`.
+* `link/vuaot-link.rsp`, `link/shatterfix-link.rsp`: the final link commands, with local
+  folders as placeholders.
+
+## Battle-entry shatter fix
+
+The glass-shatter effect at the start of a battle (per-frame method `0x3E6710`) waits in
+its state 2 for a signal that BATTLE.BIN sends once, through `0x3E7260`, when the battle
+has finished loading. The signal expires after 9 frames. A PS2 loads the battle from disc,
+so the effect is already waiting; the port loads it at once, the signal arrives during the
+crack animation and is lost, and the effect stays alive for the rest of the battle and
+the scenes after it. It keeps uploading its 16-bit screenshot to GS block `0x2A00` every
+frame, which is also where the pause screen keeps its 24-bit screen grab, so pausing and
+skipping a cutscene after a battle showed a frame of colored garbage. The fix resets the
+signal's timer while the effect is still in states 0, 10 or 1. The generated vtable thunk
+`0x3EA9B0` calls the method directly, so it is replaced too.
 
 ## Off switches
 
@@ -58,3 +79,5 @@ object, the script that patches the generated code is kept instead.
 | `PS2X_VU1_FAST` | Original VU1 register model |
 | `PS2X_MTVU` | VU1 back on the game thread |
 | `PS2X_SHC_ATTACK_RECOVERY` | Attack-stall recovery off |
+| `PS2X_SHC_SHATTER_SIGNAL` | Shatter fix off (shatter-fix build) |
+| `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history) |

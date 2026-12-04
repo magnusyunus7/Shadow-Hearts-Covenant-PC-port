@@ -234,9 +234,30 @@ records the sources of the other hand-built objects in the playable build, along
 with the scripts that patch the generated game code. It does not include
 recompiled game code or translated VU1 programs.
 
+## Milestone 12 — no garbage frame after skipping a post-battle cutscene (2026-12-04)
+
+Skipping the cutscene after a battle flashed one frame of green and purple pixels. The
+flash was too short to catch with the two-flip F9 history, so F9 now keeps the VRAM and
+display registers of the last 90 flips; a small viewer turns them into images and scores
+each one. The bad frame was the pause screen drawing its saved 24-bit screen grab from GS
+block `0x2A00` after a 16-bit screenshot had been uploaded over it.
+
+That screenshot belonged to the glass-shatter effect from the start of the battle. The
+effect waits for a one-time "battle loaded" signal that expires after 9 frames. On a PS2
+the disc load takes long enough that the effect is already waiting; in the port the load
+is instant and the signal was lost. Every battle RAM capture taken so far showed the effect
+stuck in that state, still uploading its screenshot and drawing invisible shards every
+frame. The fix keeps the signal until the effect is ready. The playtester confirmed the
+flash is gone. A rare battle hang seen once during this test did not happen again with
+the fix on or off.
+
+Also tried: a GS frontend that hands draws to its helper threads without waiting. It was
+15–20% faster on offline battle replays but made no difference in game, because battles
+wait on VU1 and its worker syncs rather than on the GS. It is not part of the build.
+
 ## Next
 
-* Speed up the GS pipeline in battles.
+* Speed up battles: the time goes to VU1 and the game thread waiting on the VU1 worker.
 * Check the translated VU1 programs in a real battle (`--verify-key`).
 * Finish Apoina Tower and verify the world-map transition into Domremy.
 * Check the delay before the title screen accepts input.
