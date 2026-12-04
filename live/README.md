@@ -25,6 +25,7 @@ object, the script that patches the generated code is kept instead.
 | `iop_memory.obj`, `iop_emulator.obj` (audio build) | `audio/iop_spu2.h`, `audio_stretch.h`, `build_audio.py` | `ps2xIOP/src/emulator` (the two files that include `core/iop_spu2.h`; the headers go in `core/`) | SPU2 output stretched to real time (see below) |
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
 | `PS2_RUNTIME_FUSION.obj` (exitloop build) | `exitloop/ps2_runtime_fusion.cpp`, `live_probe.h`, `build_exitloop.py` | `runtime/ps2_runtime_fusion.cpp` (vuaot copy) | Graveyard return fix and the live probe (see below); linked into the audio build as `ps2EntryRunner.vulkan-exitloop.exe` |
+| `PS2_RUNTIME_FUSION.obj`, `PS2_MEMORY.obj`, `ps2_vif1_interpreter.obj`, `ps2_pad.obj` (fast build) | `fast/` (see "Faster field build" below) | exitloop runtime, `capture/PS2_MEMORY.cpp`, `src/lib/ps2_vif1_interpreter.cpp`, `src/lib/ps2_pad.cpp` | Field speed-ups; linked as `ps2EntryRunner.vulkan-vifunpack.exe` |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
 | `gpu_replay.obj`, `vk_loader.lib` | `vulkan/gpu_replay.cpp`, `gpu_replay.h`, `sprite.hlsl`, `vulkan.def` | new | Vulkan GS sprite replay; `vk_loader.lib` is `lib /def:vulkan.def` |
@@ -55,7 +56,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-exitloop-test.cmd`
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-fast-test.cmd` (the
+  exitloop build with the field speed-ups, F9 history off), `run-exitloop-test.cmd`
   (the current playable build: the audio build plus the Graveyard return fix and the live probe),
   `run-audio-test.cmd` (gsraster plus smooth audio; `--no-fix` = old sound output),
   `run-gsraster-test.cmd` (syncpath plus the fast rasteriser; `--no-fix` = old rasteriser),
@@ -141,6 +143,27 @@ once per reload). Items are register names or `TYPE:BASE[+OFF]` with TYPE `w h b
 x64` and BASE a register, an address or `[BASE+OFF]`. A bug can be investigated while the game
 sits at it, without rerunning.
 
+## Faster field build (fast build)
+
+In the field the game ran at about a third of full speed (Southampton `SA_01_U`: 20.6 to 21.5
+guest vblanks/s of 60). A profile showed the VIF1/VU1/GIF worker thread busy 100% of the time and
+the game thread waiting on it, so most of the gain comes from taking work off that thread.
+`run-fast-test.cmd` measured 28.2 vblanks/s on both runs (+34%). Each step stacks on the previous
+build, with its own off switch:
+
+| Step | Folder (build script) | Change | Off switch |
+|---|---|---|---|
+| F9 flip history off | `fast/PS2_MEMORY.cpp` | The history copied every GIF packet and 4 MB of VRAM per flip and waited for the GS thread at each flip, all on the worker (~13%). F9 then writes no flip history. | `PS2X_GSDUMP_HISTORY=90` turns it back on |
+| Deeper GS command queue | same | `PS2X_GS_QUEUE_FORCE=4096` replaces the shared launcher's `PS2X_GS_QUEUE=512` (the worker waited on the GS thread ~9% of its time) | leave `PS2X_GS_QUEUE_FORCE` empty |
+| Vblank-wait idle skip | `fast/ps2_runtime_fusion.cpp` (`build_idleskip.py`) | The main loop's vblank wait (call to `0x220400` from `0x40a21c`) credits 16384 EE cycles per pass, so idle waiting reaches the next vblank sooner | `PS2X_SHC_IDLE_SKIP=0` |
+| EE timer batching | `fast/PS2_MEMORY.cpp` (`build_eetimer.py`) | Timer cycles are accumulated and applied when the next timer interrupt is due or a timer register is read or written | `PS2X_EE_TIMER_BATCH=0` |
+| Faster UNPACK lanes | `fast/ps2_vif1_interpreter.cpp` (`build_vifunpack.py`), linked ahead of `ps2_runtime.lib` | Same values; the old per-lane loop stalled on a store-forward per lane. +6% in an A/B | `PS2X_VIF_UNPACK_FAST=0` |
+
+`fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
+pad presses for unattended benchmarks; they do nothing unless that variable is set.
+The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
+`[gs-queue]` line shows the forced value. Zone logging is off in this launcher (`PS2X_ZONE_LOG=1`).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -156,4 +179,7 @@ sits at it, without rerunning.
 | `PS2X_GS_FASTRAST` | Fast rasteriser paths off (gsraster build) |
 | `PS2X_GY_RETURN_FIX` | Graveyard return fix off (exitloop build) |
 | `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
-| `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history) |
+| `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
+| `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
+| `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
+| `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history; 0 = no history, fast build only) |
