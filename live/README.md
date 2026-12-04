@@ -19,6 +19,7 @@ object, the script that patches the generated code is kept instead.
 | `PS2_MEMORY.obj` | `memory/PS2_MEMORY.cpp` (flags: `PS2_MEMORY.rsp`) | `src/lib/ps2_memory.cpp` | VIF1/VU1/GIF worker thread (MTVU); retail GS revision in `GS_CSR`; EE Timer 0 paced to real time |
 | `PS2_MEMORY.obj` (shatter-fix build) | `capture/PS2_MEMORY.cpp`, `build_capture.py` | `memory/PS2_MEMORY.cpp` | Same, plus a longer F9 history: the VRAM and display registers at each of the last `PS2X_GSDUMP_HISTORY` flips (default 90) |
 | `shatter_signal.obj` | `shatter-fix/shatter_signal.cpp`, `build_shatterfix.py` | new | Battle-entry glass shatter: keeps the battle's "ready" signal until the effect can take it (see below) |
+| `syncpath_nowait.obj` | `syncpath/syncpath_nowait.cpp`, `build_syncpath.py` | new | `sceGsSyncPath(0)` answers without waiting for the VU1 worker to drain (see below) |
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
@@ -50,10 +51,11 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-shatterfix-test.cmd`
-  (the current playable build; `--no-fix` turns the shatter fix off), `run-capture-test.cmd`
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-syncpath-test.cmd`
+  (the current playable build; `--no-fix` turns the speed-up off, `--verify-key` adds the F8
+  VU1 check), `run-shatterfix-test.cmd` (the same without the speed-up), `run-capture-test.cmd`
   (vuaot with the long F9 history) and the shared `run-vulkan-test.cmd`.
-* `link/vuaot-link.rsp`, `link/shatterfix-link.rsp`: the final link commands, with local
+* `link/vuaot-link.rsp`, `link/shatterfix-link.rsp`, `link/syncpath-link.rsp`: the final link commands, with local
   folders as placeholders.
 
 ## Battle-entry shatter fix
@@ -69,6 +71,18 @@ skipping a cutscene after a battle showed a frame of colored garbage. The fix re
 signal's timer while the effect is still in states 0, 10 or 1. The generated vtable thunk
 `0x3EA9B0` calls the method directly, so it is replaced too.
 
+## Battle speed-up: no worker drain in sceGsSyncPath
+
+The game calls `sceGsSyncPath(0, 0)` (wrapper `0x200D90`) from its frame loop (`0x409CC0`)
+and its draw code to wait until DMA, VIF1 and the GIF are idle. The runtime stub reads
+`GIF_STAT`, and with the VU1 worker thread that read waits until the worker has finished
+everything queued, because `GIF_STAT` reports the PATH3 mask the worker owns. The stub only
+tests the path-active bits (`0xC00`), which the port never sets, so the wait changed nothing
+but cost the game thread 35-60% of its time in battles while the worker was only half busy.
+The replacement gives the same answer without reading `GIF_STAT`. Queued work was copied
+when it was kicked, later accesses to worker state still sync on their own, and the worker
+stays at most two vblanks behind.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -80,4 +94,5 @@ signal's timer while the effect is still in states 0, 10 or 1. The generated vta
 | `PS2X_MTVU` | VU1 back on the game thread |
 | `PS2X_SHC_ATTACK_RECOVERY` | Attack-stall recovery off |
 | `PS2X_SHC_SHATTER_SIGNAL` | Shatter fix off (shatter-fix build) |
+| `PS2X_SHC_SYNCPATH_NOWAIT` | Battle speed-up off (syncpath build) |
 | `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history) |

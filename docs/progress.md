@@ -255,11 +255,23 @@ Also tried: a GS frontend that hands draws to its helper threads without waiting
 15–20% faster on offline battle replays but made no difference in game, because battles
 wait on VU1 and its worker syncs rather than on the GS. It is not part of the build.
 
+Play-testing has reached about 5 hours into the game, well past Apoina Tower and the
+world-map transition into Domremy.
+
+## Milestone 13 — faster battles (2026-12-04)
+
+In battles the game thread spent 35-60% of its time waiting for the VU1 worker, inside the
+game's once-per-frame `sceGsSyncPath` call, although the answer it was waiting for never
+changes in the port. That call no longer waits. The same battle went from 16-19 to 20-28 of
+60 frames per second, and the pause before the victory screen, which is timed in frames, is
+short again. The VU1 worker is now the limit (70-100% busy).
+
+The 15 translated VU1 programs were checked in the same battle with the F8 self-check: about
+1.2 million runs, all identical to the interpreter.
+
 ## Next
 
-* Speed up battles: the time goes to VU1 and the game thread waiting on the VU1 worker.
-* Check the translated VU1 programs in a real battle (`--verify-key`).
-* Finish Apoina Tower and verify the world-map transition into Domremy.
-* Check the delay before the title screen accepts input.
-* Verify audio beyond the narration and controller input.
+* Speed up battles further: the VU1 worker is now the limit.
+* Battle audio breaks up: voices and sound effects come out in short pieces, one per frame,
+  because battles run well below full speed. Faster battles should fix most of it.
 * Address remaining oversized generated functions and unresolved jump tables.
