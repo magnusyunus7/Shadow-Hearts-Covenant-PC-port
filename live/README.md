@@ -24,6 +24,7 @@ object, the script that patches the generated code is kept instead.
 | `GS_CPU_BACKEND.obj` (gsraster build) | `gs-raster/splice.py` + `*.inc`, `build_bench.cmd` (with `EXTRA_CL=/arch:AVX2`), `build_gsraster.py` | `gs-cpu-backend/gs_cpu_backend.cpp` (saved as `GS_CPU_BACKEND.orig.cpp` next to `splice.py`) | Fast rasteriser paths, same pixels (see below) |
 | `iop_memory.obj`, `iop_emulator.obj` (audio build) | `audio/iop_spu2.h`, `audio_stretch.h`, `build_audio.py` | `ps2xIOP/src/emulator` (the two files that include `core/iop_spu2.h`; the headers go in `core/`) | SPU2 output stretched to real time (see below) |
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
+| `PS2_RUNTIME_FUSION.obj` (exitloop build) | `exitloop/ps2_runtime_fusion.cpp`, `live_probe.h`, `build_exitloop.py` | `runtime/ps2_runtime_fusion.cpp` (vuaot copy) | Graveyard return fix and the live probe (see below); linked into the audio build as `ps2EntryRunner.vulkan-exitloop.exe` |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
 | `gpu_replay.obj`, `vk_loader.lib` | `vulkan/gpu_replay.cpp`, `gpu_replay.h`, `sprite.hlsl`, `vulkan.def` | new | Vulkan GS sprite replay; `vk_loader.lib` is `lib /def:vulkan.def` |
@@ -54,8 +55,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-audio-test.cmd`
-  (the current playable build: gsraster plus smooth audio; `--no-fix` = old sound output),
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-exitloop-test.cmd`
+  (the current playable build: the audio build plus the Graveyard return fix and the live probe),
+  `run-audio-test.cmd` (gsraster plus smooth audio; `--no-fix` = old sound output),
   `run-gsraster-test.cmd` (syncpath plus the fast rasteriser; `--no-fix` = old rasteriser),
   `run-syncpath-test.cmd` (`--no-fix` turns the speed-up off, `--verify-key` adds the F8
   VU1 check), `run-shatterfix-test.cmd` (the same without the speed-up), `run-capture-test.cmd`
@@ -118,6 +120,27 @@ less than about 0.1 s is buffered. When the game keeps up, the tempo is exactly 
 output equals the input. The buffer target is 150 ms (`PS2X_AUDIO_TARGET_MS`).
 `PS2X_AUDIO_STATS=1` prints the rate, tempo and buffer level every 2 s.
 
+## Graveyard return fix (exitloop build)
+
+The Graveyard (`GY_00_D`) leaves through script `op20(1)`, "go to the previous map", which reads
+the previous-map slot of the `GS` game-state record (+0x20 name, +0x66 entry, +0x68 position).
+Only `3F4F20`, run when the Graveyard is entered through the menu object, fills that slot. A
+story script that enters with a plain `op20("GY_00_D")` (seen from the hotel, `SA_00_U`) leaves it
+empty, so `3F7C40` falls back to the current map and the Graveyard reloaded itself forever.
+After `4FC630` records the map being left (its call to `3F8280` at `0x4fc674`), a named change to
+`GY_00_D` now copies name, entry and position into the previous slot the same way `3F4F20` does,
+and logs `[gy-return]`. `PS2X_ZONE_LOG=1` adds field event and script-command logging.
+
+## Live probe (exitloop build)
+
+`live_probe.h` hooks guest calls in `dispatchGuestBranch` and is driven by a text file the game
+rereads whenever it changes (`PS2X_PROBE_FILE`, output in `PS2X_PROBE_LOG`; the launcher uses
+`probe.txt` and `probe.log` next to the exe). Rules: `call <target> [from <src>] [after] [max N]
+items...`, `every <frames> [max N] items...`, and `poke32/poke8/pokef <addr> <value>` (applied
+once per reload). Items are register names or `TYPE:BASE[+OFF]` with TYPE `w h b f v s x16 x32
+x64` and BASE a register, an address or `[BASE+OFF]`. A bug can be investigated while the game
+sits at it, without rerunning.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -131,5 +154,6 @@ output equals the input. The buffer target is 150 ms (`PS2X_AUDIO_TARGET_MS`).
 | `PS2X_SHC_SHATTER_SIGNAL` | Shatter fix off (shatter-fix build) |
 | `PS2X_SHC_SYNCPATH_NOWAIT` | Battle speed-up off (syncpath build) |
 | `PS2X_GS_FASTRAST` | Fast rasteriser paths off (gsraster build) |
+| `PS2X_GY_RETURN_FIX` | Graveyard return fix off (exitloop build) |
 | `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
 | `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history) |
