@@ -1,9 +1,10 @@
 # Live build snapshot
 
-The playable Windows build (`ps2EntryRunner.vulkan-vuaot.exe`) is linked by hand from
+The playable Windows build (`ps2EntryRunner.vulkan-audio.exe`, started by
+`run-audio-test.cmd`) is linked by hand from
 the normal CMake build of the patched PS2Recomp tree plus hand-built objects from
 several experiments. This folder records the source of each hand-built object as it
-was compiled on 2026-12-03. It is a snapshot, not a build: the scripts still point at
+was compiled on 2026-12-03 (gsraster and audio builds: 2026-12-04). It is a snapshot, not a build: the scripts still point at
 the local experiment folders (`%WORK%`) and at the port tree (`%PORT%`).
 
 Nothing here is derived from the game. Recompiled game functions, overlay banks,
@@ -20,6 +21,8 @@ object, the script that patches the generated code is kept instead.
 | `PS2_MEMORY.obj` (shatter-fix build) | `capture/PS2_MEMORY.cpp`, `build_capture.py` | `memory/PS2_MEMORY.cpp` | Same, plus a longer F9 history: the VRAM and display registers at each of the last `PS2X_GSDUMP_HISTORY` flips (default 90) |
 | `shatter_signal.obj` | `shatter-fix/shatter_signal.cpp`, `build_shatterfix.py` | new | Battle-entry glass shatter: keeps the battle's "ready" signal until the effect can take it (see below) |
 | `syncpath_nowait.obj` | `syncpath/syncpath_nowait.cpp`, `build_syncpath.py` | new | `sceGsSyncPath(0)` answers without waiting for the VU1 worker to drain (see below) |
+| `GS_CPU_BACKEND.obj` (gsraster build) | `gs-raster/splice.py` + `*.inc`, `build_bench.cmd` (with `EXTRA_CL=/arch:AVX2`), `build_gsraster.py` | `gs-cpu-backend/gs_cpu_backend.cpp` (saved as `GS_CPU_BACKEND.orig.cpp` next to `splice.py`) | Fast rasteriser paths, same pixels (see below) |
+| `iop_memory.obj`, `iop_emulator.obj` (audio build) | `audio/iop_spu2.h`, `audio_stretch.h`, `build_audio.py` | `ps2xIOP/src/emulator` (the two files that include `core/iop_spu2.h`; the headers go in `core/`) | SPU2 output stretched to real time (see below) |
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
@@ -51,12 +54,21 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-syncpath-test.cmd`
-  (the current playable build; `--no-fix` turns the speed-up off, `--verify-key` adds the F8
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-audio-test.cmd`
+  (the current playable build: gsraster plus smooth audio; `--no-fix` = old sound output),
+  `run-gsraster-test.cmd` (syncpath plus the fast rasteriser; `--no-fix` = old rasteriser),
+  `run-syncpath-test.cmd` (`--no-fix` turns the speed-up off, `--verify-key` adds the F8
   VU1 check), `run-shatterfix-test.cmd` (the same without the speed-up), `run-capture-test.cmd`
   (vuaot with the long F9 history) and the shared `run-vulkan-test.cmd`.
-* `link/vuaot-link.rsp`, `link/shatterfix-link.rsp`, `link/syncpath-link.rsp`: the final link commands, with local
+* `link/vuaot-link.rsp`, `link/shatterfix-link.rsp`, `link/syncpath-link.rsp`,
+  `link/gsraster-link.rsp`, `link/audio-link.rsp`: the final link commands, with local
   folders as placeholders.
+* `gs-raster/gsbench.cpp`, `verify_all2.sh`, `abenv.sh`: replay F9 GS captures through the
+  rasteriser offline, compare the resulting VRAM with the old rasteriser and time A/B runs;
+  `hotaddr.py`, `fnsamples.py`, `disasm.cmd` turn profiles into per-function and
+  per-instruction hotspots.
+* `audio/test_stretch.cpp` (`build_test.cmd`): offline test of the audio stretch at full speed,
+  a third and half speed, a sudden slowdown and repeated stalls.
 
 ## Battle-entry shatter fix
 
@@ -83,6 +95,29 @@ The replacement gives the same answer without reading `GIF_STAT`. Queued work wa
 when it was kicked, later accesses to worker state still sync on their own, and the worker
 stays at most two vblanks behind.
 
+## Fast GS rasteriser (gsraster build)
+
+`splice.py` builds `GS_CPU_BACKEND.cpp` from the original backend and the `.inc` files. Draws
+and uploads in the formats stored in 32-bit pages (CT32, CT24, Z32, Z24 and the T8H/T4HL/T4HH
+palette formats) compute the swizzled address once per row and use sampler and pixel-writer
+templates specialised per texture format; the parallel draw threads read textures straight
+from VRAM, which is safe because a run never samples pages written earlier in the same run.
+Sprites that sample their own frame buffer (the 128x128 effect passes) are split across the
+draw threads when every pixel reads only its own texel, and the serial texture cache is
+rebuilt to the state a serial draw would leave. Each pixel still has exactly one owner thread.
+All saved battle captures give the same VRAM as the old rasteriser with 1, 4 and 8 threads.
+
+## Smooth audio (audio build)
+
+The SPU2 renders 48 kHz frames as emulated time advances, so in a battle running at a third
+of real time the host audio callback got a third of the sound it needed and played gaps.
+`audio_stretch.h` stretches what the SPU2 produced to fill real time with WSOLA (40 ms
+segments, 8 ms crossfades, each placed within 15 ms where it best matches the previous one), so
+the pitch is unchanged. The tempo follows the measured production rate and slows further when
+less than about 0.1 s is buffered. When the game keeps up, the tempo is exactly 1 and the
+output equals the input. The buffer target is 150 ms (`PS2X_AUDIO_TARGET_MS`).
+`PS2X_AUDIO_STATS=1` prints the rate, tempo and buffer level every 2 s.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -95,4 +130,6 @@ stays at most two vblanks behind.
 | `PS2X_SHC_ATTACK_RECOVERY` | Attack-stall recovery off |
 | `PS2X_SHC_SHATTER_SIGNAL` | Shatter fix off (shatter-fix build) |
 | `PS2X_SHC_SYNCPATH_NOWAIT` | Battle speed-up off (syncpath build) |
+| `PS2X_GS_FASTRAST` | Fast rasteriser paths off (gsraster build) |
+| `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
 | `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history) |

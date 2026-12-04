@@ -269,9 +269,30 @@ short again. The VU1 worker is now the limit (70-100% busy).
 The 15 translated VU1 programs were checked in the same battle with the F8 self-check: about
 1.2 million runs, all identical to the interpreter.
 
+## Milestone 14 — faster GS rasteriser and smooth battle audio (2026-12-04)
+
+With the VU1 waits gone, the GS thread became the limit in battles. The CPU rasteriser now
+has fast paths for the common cases: triangles, sprites, texture uploads and palette loads in
+the 32-bit, 24-bit and 8/4-bit palette formats compute VRAM addresses directly instead of going
+through the generic per-pixel functions, and the parallel draw threads read textures straight
+from VRAM. The 128x128 sprite passes that draw onto their own texture, which had to run on one
+thread, are split across the draw threads. A recorded battle frame sequence replays in about
+2.7 s instead of 6.0 s, and every saved capture produces the same VRAM, bit for bit, as the old
+rasteriser. In game the save menu is clearly smoother and battles a little smoother.
+
+Battle sound came out in short bursts because the emulated sound chip makes sound at the
+game's speed, about a third of real time in battles, while the PC plays it in real time. The
+sound is now stretched to fill real time at the same pitch, so it plays without gaps; it only
+sounds slower while the game is slow. When the game keeps up, the sound passes through
+unchanged, about 0.15 s later than before. The playtester found battles sound much better.
+
+Also tried: sending GPU sprite draws without waiting for them. The output was the same and the
+GS thread waited less, but the total time did not change (the integrated GPU shares memory and
+power with the CPU), so it is not part of the build. One freeze at the start of a battle was
+seen once in this test (all game threads waiting, sound still running) and did not happen again.
+
 ## Next
 
-* Speed up battles further: the VU1 worker is now the limit.
-* Battle audio breaks up: voices and sound effects come out in short pieces, one per frame,
-  because battles run well below full speed. Faster battles should fix most of it.
+* Speed up battles further: the GS thread's own drawing and the VU1 worker are the limits.
+* Find the cause of the rare freeze at the start of a battle if it comes back.
 * Address remaining oversized generated functions and unresolved jump tables.
