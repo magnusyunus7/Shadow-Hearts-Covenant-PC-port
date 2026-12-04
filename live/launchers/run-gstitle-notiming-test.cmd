@@ -1,0 +1,55 @@
+@echo off
+setlocal
+rem Fast build + title screen and picture fixes (claude-gstitle): run-fast-test.cmd plus
+rem   title screen speed-up: large palette texture uploads written by several threads, palette
+rem   texture reads inlined (PS2X_GS_TITLE_FAST=0 turns both off)
+rem   full-resolution picture: interlaced output shown with all 448 lines instead of alternating
+rem   224, which also removes the one-line up/down shake (PS2X_PRESENT_FIELDS=1 = old output)
+rem The fast build (claude-vifunpack) is the exitloop build plus four speed-ups, each with an
+rem off switch. About 40% faster in the Southampton field (20.7 -> ~29 guest vblanks/s):
+rem   F9 flip history off (PS2X_GSDUMP_HISTORY=0 below; set 90 to get F9 history back, ~13% slower)
+rem   GS command queue 4096 instead of 512 (PS2X_GS_QUEUE_FORCE below; empty it for 512)
+rem   vblank-wait idle skip (PS2X_SHC_IDLE_SKIP=0 turns it off)
+rem   EE timer batching (PS2X_EE_TIMER_BATCH=0 turns it off)
+rem   faster VIF1 UNPACK lane loop (PS2X_VIF_UNPACK_FAST=0 turns it off)
+rem Field trigger zone logging is off here (PS2X_ZONE_LOG=1 turns it back on).
+rem Graveyard return fix: a story entry into GY_00_D records the map left, so the Graveyard exit
+rem goes back to it instead of reloading the Graveyard. PS2X_GY_RETURN_FIX=0 turns it off.
+rem Live probe: edit probe.txt while the game runs; results go to probe.log (see live_probe.h).
+set "PS2X_AUDIO_STRETCH="
+set "PS2X_AUDIO_TARGET_MS="
+set "PS2X_AUDIO_STATS=1"
+set "PS2X_SPU2_REALTIME="
+set "PS2X_SPU2="
+set "PS2X_GS_FASTRAST="
+set "PS2X_GS_OWNPAR="
+set "PS2X_GS_OWNPAR_MIN="
+set "PS2X_GS_BAND_SHIFT="
+set "PS2X_GS_GPU_MIN_PIXELS="
+set "PS2X_SHC_SYNCPATH_NOWAIT="
+set "PS2X_SHC_SHATTER_SIGNAL="
+set "PS2X_GSDUMP_HISTORY=0"
+set "PS2X_GS_QUEUE_FORCE=4096"
+set "PS2X_SHC_IDLE_SKIP=0"
+set "PS2X_EE_TIMER_BATCH=0"
+set "PS2X_VIF_UNPACK_FAST="
+set "PS2X_MTVU="
+set "PS2X_MTVU_STRICT="
+set "PS2X_MTVU_AHEAD="
+set "PS2X_VU1_FAST="
+set "PS2X_VU1_AOT="
+set "PS2X_VU1_AOT_DUMP="
+set "PS2X_VU1_AOT_VERIFY="
+set "PS2X_VU1_AOT_VERIFY_KEY="
+if /i "%~1"=="--verify-key" set "PS2X_VU1_AOT_VERIFY=%~dp0vu1-aot-verify.bin"
+if /i "%~1"=="--verify-key" set "PS2X_VU1_AOT_VERIFY_KEY=1"
+set "PS2X_VU1_KEY_SAMPLE="
+set "PS2X_GS_CSR_REV="
+set "PS2X_EE_TIMER_REALTIME="
+set "PS2X_ZONE_LOG=0"
+set "PS2X_PROBE_FILE=%~dp0probe.txt"
+set "PS2X_PROBE_LOG=%~dp0probe.log"
+set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-gstitle.exe"
+echo Fast runner + title speed-up + full-resolution picture (claude-gstitle)
+call "%~dp0run-vulkan-test.cmd" --fusion-test
+exit /b %ERRORLEVEL%

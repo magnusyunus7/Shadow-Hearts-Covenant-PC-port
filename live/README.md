@@ -38,6 +38,7 @@ object, the script that patches the generated code is kept instead.
 | Folder | Linked objects | Change to the generated code |
 |---|---|---|
 | `game-code-patches/ring-tutorial` | `unity_666`, `unity_731` | Regenerates the FIELD overlay with two more entry points (`FIELD.toml`) |
+| `game-code-patches/lantern-entry` | `unity_666`, `unity_837` | ring-tutorial's `FIELD.toml` plus an entry at `0x514320` (called right after getting the lantern) |
 | `game-code-patches/battle-assist` | `unity_656`, `unity_662` | Optional battle assist around actor HP/MP/SP writes |
 | `game-code-patches/blessed-light-fix` | `unity_334` | Effect packet emitter counts only active entries and skips empty records; sizer constants corrected |
 | `game-code-patches/soul-charge` | `unity_247`, `register_functions` | Resume entry at `0x290f70` |
@@ -56,7 +57,11 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-fast-test.cmd` (the
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-vudim-test.cmd` (the lantern build plus the
+  dark-area VU1 programs), `run-lantern-dump-test.cmd` (saves untranslated VU1 programs), `run-lantern-test.cmd` (gstitle
+  plus the lantern freeze fix, idle skip and EE timer batching off), `run-gstitle-notiming-test.cmd`
+  and `run-gstitle-notitle-test.cmd` (gstitle with the timing or the title changes off), `run-gstitle-test.cmd` (the
+  fast build plus the title speed-up and full-resolution picture), `run-fast-test.cmd` (the
   exitloop build with the field speed-ups, F9 history off), `run-exitloop-test.cmd`
   (the current playable build: the audio build plus the Graveyard return fix and the live probe),
   `run-audio-test.cmd` (gsraster plus smooth audio; `--no-fix` = old sound output),
@@ -159,6 +164,49 @@ build, with its own off switch:
 | EE timer batching | `fast/PS2_MEMORY.cpp` (`build_eetimer.py`) | Timer cycles are accumulated and applied when the next timer interrupt is due or a timer register is read or written | `PS2X_EE_TIMER_BATCH=0` |
 | Faster UNPACK lanes | `fast/ps2_vif1_interpreter.cpp` (`build_vifunpack.py`), linked ahead of `ps2_runtime.lib` | Same values; the old per-lane loop stalled on a store-forward per lane. +6% in an A/B | `PS2X_VIF_UNPACK_FAST=0` |
 
+### Title screen speed-up and full-resolution picture (gstitle build)
+
+`run-gstitle-test.cmd` is the fast build with `gstitle/GS_CPU_BACKEND.cpp` (claude-gsraster's
+rasteriser plus the changes below), linked as `ps2EntryRunner.vulkan-gstitle.exe`
+(`build_bench.cmd` with `EXTRA_CL=/arch:AVX2`, then `build_gstitle.py`).
+
+* Title screen: the GS thread was the limit. Each frame uploads one 640x448 T8H layer and four
+  large T4HH layers (about 2.5 million pixels) in single calls, written by one thread while the
+  draw helpers waited, then draws them with bilinear filtering. Whole rows of large T8H/T4HL/T4HH
+  uploads are now written by a small thread pool, and palette-alpha texels are read inline in the
+  sampler. An F9 capture of the title replays 1.45 times faster with the same VRAM hash; in game
+  the title went from about 17 to about 24 frames/s. `PS2X_GS_TITLE_FAST=0` turns both off.
+* Picture: the game runs in interlaced field mode (`SMODE2=1`) but draws full 448-line frames.
+  Presentation kept only the even or the odd lines on alternate vsyncs, which halved the vertical
+  resolution and made the picture bounce one line. All lines are shown now (what an interlaced TV
+  combines). `PS2X_PRESENT_FIELDS=1` gives the old per-field output.
+
+### Lantern freeze fix and timing suspects
+
+Right after getting the lantern, entering the dark area froze the game: the main program calls
+`0x514320` in the FIELD overlay (JAL from `0x3f95bc`), and PS2Recomp had folded that function into
+the one before it (`0x513a70`), so it had no entry and the main thread stopped
+(`[guest-branch:missing-target] ... target=0x514320`). `game-code-patches/lantern-entry` regenerates
+the overlay with that entry (`build.cmd`: `ps2_recomp.exe`, `scripts/ovlbank.py`, then `build.py`),
+linked as `ps2EntryRunner.vulkan-lantern.exe`. Only the bank table and the `0x513a70` unit change.
+
+Two other stalls showed up with the fast build's timing changes on: a battle that never showed its
+characters, and a field freeze with the main thread polling the sound driver's request queue
+(`0x3b8270`, `sdrv_iop`) forever. Neither happened with idle skip and EE timer batching off, so
+`run-lantern-test.cmd` turns both off until they are fixed. The title changes were cleared: five
+battle captures replay to the same VRAM with `PS2X_GS_TITLE_FAST` on and off.
+
+### Dark-area speed-up (vudim build)
+
+In the dark area after the lantern the game runs a VU1 program at `0x1e8` that differs from every
+translated one, so it ran in the interpreter (`[vu1] ... untranslated 01e8=9449ms` per 10 s).
+`run-lantern-dump-test.cmd` saved it (`PS2X_VU1_AOT_DUMP`, `vu1-aot-dim.bin`). `vudim/build_vudim.cmd`
+regenerates `vu1_aot_programs.cpp` with `aot_gen.exe --jr=8d0,1100` over `domremy-vu1.bin`,
+`battle-vu1.bin`, `research/vu1-collapse.bin`, `vu1-aot-missing.bin` and `vu1-aot-dim.bin`
+(17 programs; the first four inputs alone give the earlier 15), then links the lantern build with it
+as `ps2EntryRunner.vulkan-vudim.exe` (`run-vudim-test.cmd`). The generated file is not kept (game
+microcode). `run-vudim-test.cmd --verify-key` turns on the F8 shadow-interpreter check.
+
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
@@ -182,4 +230,6 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
 | `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
+| `PS2X_GS_TITLE_FAST` | Single-threaded palette uploads and table texel reads again (gstitle build) |
+| `PS2X_PRESENT_FIELDS` | Set to `1` (not `0`): interlaced output shown per field again, half the lines (gstitle build) |
 | `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history; 0 = no history, fast build only) |
