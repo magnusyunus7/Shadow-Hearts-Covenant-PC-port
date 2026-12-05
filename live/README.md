@@ -57,7 +57,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-vudim-test.cmd` (the lantern build plus the
+* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-gsfront-test.cmd` (timing plus
+  the GS front thread), `run-timing-test.cmd` (vudim plus
+  the bounded vblank debt, idle skip on, and the probe for frozen games), `run-vudim-test.cmd` (the lantern build plus the
   dark-area VU1 programs), `run-lantern-dump-test.cmd` (saves untranslated VU1 programs), `run-lantern-test.cmd` (gstitle
   plus the lantern freeze fix, idle skip and EE timer batching off), `run-gstitle-notiming-test.cmd`
   and `run-gstitle-notitle-test.cmd` (gstitle with the timing or the title changes off), `run-gstitle-test.cmd` (the
@@ -207,6 +209,61 @@ regenerates `vu1_aot_programs.cpp` with `aot_gen.exe --jr=8d0,1100` over `domrem
 as `ps2EntryRunner.vulkan-vudim.exe` (`run-vudim-test.cmd`). The generated file is not kept (game
 microcode). `run-vudim-test.cmd --verify-key` turns on the F8 shadow-interpreter check.
 
+### Bounded vblank debt and a probe that works in a frozen game (timing build)
+
+`run-timing-test.cmd` is the vudim build with `timing/EeScheduler.cpp` (battle-stall's scheduler
+copy) and `timing/live_probe.h`, linked as `ps2EntryRunner.vulkan-timing.exe` (`build_timing.py`).
+
+* Vblank debt: each vblank was due one period of host time after the previous one's deadline,
+  so while the game ran slower than real time the missed periods piled up and were replayed
+  later at up to ~200 vblanks/s, a fast-forward of game time (idle skip made it much faster). A
+  vblank more than two periods late now times the next one from now (`PS2X_VBLANK_MAX_DEBT`,
+  `0` = old catch-up). Idle skip is back on; EE timer batching stays off. Same field speed as
+  the vudim build (23.4 against 23.8 vblanks/s); the guest vblank rate no longer exceeds the
+  frame rate.
+* Probe: the file is also rechecked every half second of host time, and by a watcher thread
+  when no guest code runs for a second, so a frozen game can still be probed. New rule
+  `now <items>` logs once when the file is saved (absolute addresses only). The `every` rule
+  counts `g_ps2xFrameNo`, which only advances on `sceGsPutDispEnv`/`sceGsSwapDBuff*` calls and
+  can stop while the game keeps drawing.
+* Not yet known whether this ends the sound-driver freeze: a 40-minute walking soak in town with
+  both old shortcuts on did not freeze.
+
+### Busy-scene speed-up: GS front thread (gsfront build)
+
+`run-gsfront-test.cmd` is the timing build with `gsfront/PS2_MEMORY.cpp` (the fast build's plus a
+`GsFront` class) and `gsfront/ps2_runtime_fusion.cpp` (timing's, with the GIF arbiter's packet
+function routed through it), linked as `ps2EntryRunner.vulkan-gsfront.exe` (`build_gsfront.py`).
+
+* In busy field views the VU1 worker thread is the limit (100% busy). About a fifth of its time
+  went to turning GIF packets into GS draws. The worker now copies those packets, and the VSync
+  marks, flip-history snapshots and HLE GS register writes between them, into one FIFO, staged
+  and handed over once per worker job. One more thread ("gsfront") runs them in the same order.
+  Every EE-side sync waits for both threads, so the game sees the same GS state as before.
+* Field bench (SA_01_U, back to back): 24.1 -> 30.6, 28.1 -> 34.9 and, against its own off
+  switch, 27.8 -> 35.4 guest vblanks/s (about +25%). The new thread is about 30% busy.
+  `PS2X_GSFRONT=0` turns it off; `PS2X_GSFRONT_AHEAD` (default 1) is how many VSync marks may
+  wait in the FIFO. The run log has a `[gsfront]` line every 10 s.
+
+### Faster translated VU1 code (vu1v2 build)
+
+`run-vu1v2-test.cmd` is the gsfront build with VU1 programs from a reworked translator:
+`vu1v2/aot_gen.cpp` (from `vu1/aot_gen.cpp`) and `vu1v2/vu1_aot_rt.h` (from `vu1/vu1_aot_rt.h`,
+new helpers added, nothing existing changed), linked as `ps2EntryRunner.vulkan-vu1v2.exe`
+(`build_vu1v2.py`). The generated programs are game-derived and stay out of the repo; regenerate
+them with `stage.cmd s5` (also builds a replay exe and compares it with the old programs).
+
+* The cycle budget was checked before every instruction pair. It is now checked only where it can
+  matter (entry, after store commits and XGKICKs, loop heads, every 64 cycles), with the bound for
+  the whole stretch; handing back to the interpreter early is always exact.
+* The cycle counter lives in a local per chunk; simple lower ops and the FMAC fast path are
+  inlined instead of called.
+* Offline replays (Domremy, sky pan, collapse, battle): identical results, 1.40-1.46x faster.
+  In game, `PS2X_VU1_AOT_VERIFY` checked 201,833 runs against the interpreter: 0 mismatches.
+* Field bench against gsfront (busy machine, noisy): 16.5 -> 20.0, 27.3 -> 31.5, 26.4 -> 24.2
+  guest vblanks/s (median); VU1 time per run 65 -> 36, 41 -> 26, 46 -> 32 us (about 30% less).
+  `PS2X_VU1_AOT=0` turns translation off. The programs file takes about 50 minutes to compile.
+
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
@@ -221,6 +278,7 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_VU1_AOT` | Translated VU1 programs off |
 | `PS2X_VU1_FAST` | Original VU1 register model |
 | `PS2X_MTVU` | VU1 back on the game thread |
+| `PS2X_GSFRONT` | GS packets processed on the VU1 worker again (gsfront build) |
 | `PS2X_SHC_ATTACK_RECOVERY` | Attack-stall recovery off |
 | `PS2X_SHC_SHATTER_SIGNAL` | Shatter fix off (shatter-fix build) |
 | `PS2X_SHC_SYNCPATH_NOWAIT` | Battle speed-up off (syncpath build) |
