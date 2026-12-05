@@ -267,6 +267,69 @@ them with `stage.cmd s5` (also builds a replay exe and compares it with the old 
   guest vblanks/s (median); VU1 time per run 65 -> 36, 41 -> 26, 46 -> 32 us (about 30% less).
   `PS2X_VU1_AOT=0` turns translation off.
 
+### Sound activity log (audiodiag build)
+
+`run-audiodiag-test.cmd` is the vu1v2 build with `audiodiag/iop_spu2.h` (the audio build's plus
+`patch_diag.py`) compiled into `iop_memory.obj` and `iop_emulator.obj`, linked as
+`ps2EntryRunner.vulkan-audiodiag.exe` (`build_audiodiag.py`). Sound output is unchanged.
+
+* Made after the sound went silent a few minutes into a vu1v2 session while the game kept running.
+  The `[audio]` lines showed the output path was fine (buffer ~120 ms, no underruns), so the
+  game's own sound had stopped; nothing logged showed when or why.
+* With `PS2X_AUDIO_STATS=1` (set by the launcher) the run log gets a `[spu2]` line every 2 s of
+  game sound: `kon` notes started per core, `voices` most voices sounding at once, `peak` loudest
+  voice sample / mix before the core 0 and master volumes / final output, `adma0`/`adma1`
+  streamed sound data per core (KB queued / played / pending, `drops` = queue full), the master,
+  core 0 and input volume registers. No notes = the sound driver stopped; notes but no level =
+  silent voices; level before the master volume only = a volume problem.
+* First result: in a later session the sound driver stopped starting and releasing notes
+  (`kon 0/0` for minutes) while 17 voices kept looping their samples (a short section repeating,
+  output clipping), until a battle victory restarted the music.
+
+### Sound driver timer (sndtimer build, test)
+
+`run-sndtimer-test.cmd` is the audiodiag build with `sndtimer/iop_timrman.cpp`,
+`iop_intrman.cpp`, `iop_emulator.cpp` and `iop_call_diag.h` (ps2xIOP copies plus
+`patch_sndtimer.py`), linked as `ps2EntryRunner.vulkan-sndtimer.exe` (`build_sndtimer.py`).
+
+* The sound driver steps its music from an IOP hardware timer (timer 2, ~780 calls/s). A timer
+  callback gets 100,000 instructions; when it ran out (or yielded), its leftover `v0` was taken
+  as the next compare value, and a 0 stopped the timer for good: notes hang, then silence.
+  Now such a timer keeps running with its compare value (`PS2X_IOP_TIMER_KEEP=0` = old;
+  `PS2X_IOP_TIMER_BUDGET` sets the budget). Not yet confirmed as the cause.
+* Run log: `[iop-timer] 10s: fires ... running ... compare ... unfinished N` per 10 s of IOP
+  time, `[iop-timer] ... did not return` / `... stopped: handler ...` when it happens, and
+  `[iop-intr]` for interrupt handlers that did not return.
+* Battle with no characters (seen in the audiodiag build): the battle sat at phase 1, step 3
+  (`battle+0x28/0x2a`), which waits for every party actor to leave state 2 (`actor+0xb8`). All
+  four were in state 2, substep 0 (`actor+0xb9`), which waits for the actor's resource slots
+  (`actor+0x584..0x586`) to be flagged loaded (bit 5 of `battle+0x40c4 + slot*24`) before it
+  creates the model (BATTLE.BIN code at `0x6ac028`). So the models never finished loading.
+
+### Flip-wait idle skip and faster EE timer update (idle2 / eetimer2 builds)
+
+`run-idle2-test.cmd` is the sndtimer build plus `idle2_main.obj`; `run-eetimer2-test.cmd` adds
+this folder's `PS2_MEMORY.obj` on top (`ps2EntryRunner.vulkan-idle2.exe` /
+`ps2EntryRunner.vulkan-eetimer2.exe`, `build_idle2.py` / `build_eetimer2.py`).
+
+* idle2 (`idle2/patch_idle2.py` writes `idle2_main.cpp` from the generated, game-derived
+  `sub_00409CC0_0x409cc0.cpp`, which stays out of the repo): the frame loop waits twice for
+  the next vblank. The first wait (0x40A21C) already had idle skip. The second (0x40A2D0..0x40A2E4)
+  spins until the vblank handler 0x2202F0 clears "flip pending" (bit 4 of gp-0x7DC8). Each pass
+  credited 32 EE cycles and ran the EE timers and the IOP, about a quarter of the game thread.
+  The copy credits 16384 cycles per pass (`PS2X_SHC_IDLE_SKIP2=<n>`, `0` = off). A game
+  override puts it in all 416 function-table slots of 0x409CC0..0x40A33C. Vblanks stay paced to
+  real time (`EeScheduler::processDueDeadlines`).
+* eetimer2 (`eetimer2/patch_eetimer2.py` on the gsfront `PS2_MEMORY.cpp`): `advanceEeTimers`
+  (~10% of the game thread) keeps a pointer to the GIF_STAT register instead of a hash lookup
+  each call. Timers on BUSCLK, /16 and /256 count with a shift instead of 128-bit
+  multiply/divide. Counts, remainders and interrupts are unchanged (`test_ticks.py`: 900,000
+  random cases match). `PS2X_EE_TIMER_FAST=0` = old code.
+* Field bench (3 interleaved rounds, Southampton, field vblank/s median): both on 35.5 / 33.0 /
+  35.9, timer update only 22.3 / 30.0 / 29.9, both off 30.4 / 20.2 / 29.4. Title/loading
+  screens ~50 vs ~47. Sound production rate is not lower with the change. The timer update
+  alone shows no clear gain in this noise.
+
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
@@ -290,6 +353,8 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
 | `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
+| `PS2X_SHC_IDLE_SKIP2` | Flip-wait idle skip at 0x40A2D0 off (idle2 build) |
+| `PS2X_EE_TIMER_FAST` | Old EE timer update arithmetic (eetimer2 build) |
 | `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
 | `PS2X_GS_TITLE_FAST` | Single-threaded palette uploads and table texel reads again (gstitle build) |
 | `PS2X_PRESENT_FIELDS` | Set to `1` (not `0`): interlaced output shown per field again, half the lines (gstitle build) |
