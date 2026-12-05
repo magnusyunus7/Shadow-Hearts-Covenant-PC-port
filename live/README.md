@@ -1,10 +1,10 @@
 # Live build snapshot
 
-The playable Windows build (`ps2EntryRunner.vulkan-audio.exe`, started by
-`run-audio-test.cmd`) is linked by hand from
+The playable Windows build (`ps2EntryRunner.vulkan-spellstall.exe`, started by
+`run-spellstall-test.cmd`, 2026-12-05; each build's section below says what it adds) is linked by hand from
 the normal CMake build of the patched PS2Recomp tree plus hand-built objects from
 several experiments. This folder records the source of each hand-built object as it
-was compiled on 2026-12-03 (gsraster and audio builds: 2026-12-04). It is a snapshot, not a build: the scripts still point at
+was compiled on 2026-12-03 (later builds: dates in their sections). It is a snapshot, not a build: the scripts still point at
 the local experiment folders (`%WORK%`) and at the port tree (`%PORT%`).
 
 Nothing here is derived from the game. Recompiled game functions, overlay banks,
@@ -330,6 +330,48 @@ this folder's `PS2_MEMORY.obj` on top (`ps2EntryRunner.vulkan-idle2.exe` /
   screens ~50 vs ~47. Sound production rate is not lower with the change. The timer update
   alone shows no clear gain in this noise.
 
+### Sound tick fix (tickbudget build)
+
+`run-tickbudget-test.cmd` is the eetimer2 build with `tickbudget/iop_timrman.cpp` (the sndtimer
+copy plus `patch_tickbudget.py`), linked as `ps2EntryRunner.vulkan-tickbudget.exe`.
+
+* In-game freeze (eetimer2 build, in battle): SDRV_IOP.IRX's timer 5 handler 0x8DF48 (sets a
+  busy flag, runs the sequencer 0x81CDC, returns the next interval) began using up its
+  100,000-instruction allowance on every call. The call is restarted from the top at each fire, so
+  it never finished: ~350 restarts/s, the game thread starved (0.15 vblank/s). With the
+  old handling the same overrun left the timer a garbage or zero interval, a likely cause of the
+  earlier stuck/silent music.
+* Timer callbacks now get 20,000,000 instructions (`PS2X_IOP_TIMER_BUDGET=100000` = old), and
+  any callback over 100,000 is logged as `[iop-timer] long handler #N ... finished after N
+  instructions`. If such a tick still never finishes, the `did not return` lines show it.
+  In game (2026-12-05) three long ticks finished at 103,000-115,000 instructions, with no freeze.
+
+### Attack-stall recovery with an attached effect (fusion558 build)
+
+`run-fusion558-test.cmd` is the tickbudget build with `PS2_RUNTIME_FUSION.obj` from
+`fusion558/patch_fusion558.py` (gsfront's `ps2_runtime_fusion.cpp`), linked as
+`ps2EntryRunner.vulkan-fusion558.exe`.
+
+* Stuck battle (Yuri's Fusion, command 0x5C): phase 5 step 5, attacker in state 14 sub-state 2,
+  3 of 4 hits (`+0x3C6`/`+0x3C4`), last-hit event missing, model back to `idla`. The existing
+  recovery refused because `actor+0x558` (head of the actor's effect list: prev `+0x38`, next
+  `+0x3C`, owner `+0x48`, type `+0x4C`) held one item, type 20, owned by the attacker.
+* The recovery now also accepts a list of only the attacker's own type-20 items
+  (`PS2X_SHC_ATTACK_RECOVERY_LIST=0` = list must be empty). Replay of the in-game RAM snapshot
+  (`PS2X_SHC_FUSION_REPLAY=<capture>.ram`): old build stalled for all 240 frames; this one
+  recovers at frame 30, the attacker returns at 60, and the battle moves on to phase 20.
+
+### Spell stall fix (spellstall build)
+
+`run-spellstall-test.cmd` is the fusion558 build with `PS2_RUNTIME_FUSION.obj` from
+`spellstall/patch_spellstall.py` (on the fusion558 copy), linked as `ps2EntryRunner.vulkan-spellstall.exe`.
+
+* Stuck battle after an enemy petrify spell (command 0x1A8): the same lost last-hit event
+  (2 of 3 hits), model idle, empty effect list, but attack flags `actor+0x3C0` = 0x61, and the
+  recovery wanted exactly 0x60. It now also accepts 0x61 (`PS2X_SHC_ATTACK_RECOVERY_SPELL=0` = off).
+* Replays: the petrify snapshot (stalled for 240 frames on fusion558) recovers at frame 30 and
+  reaches phase 20; the Fusion snapshot still recovers the same way.
+
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
@@ -355,6 +397,8 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
 | `PS2X_SHC_IDLE_SKIP2` | Flip-wait idle skip at 0x40A2D0 off (idle2 build) |
 | `PS2X_EE_TIMER_FAST` | Old EE timer update arithmetic (eetimer2 build) |
+| `PS2X_SHC_ATTACK_RECOVERY_LIST` | Attack-stall recovery needs an empty effect list again (fusion558 build) |
+| `PS2X_SHC_ATTACK_RECOVERY_SPELL` | Attack-stall recovery ignores spells (flags 0x61) again (spellstall build) |
 | `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
 | `PS2X_GS_TITLE_FAST` | Single-threaded palette uploads and table texel reads again (gstitle build) |
 | `PS2X_PRESENT_FIELDS` | Set to `1` (not `0`): interlaced output shown per field again, half the lines (gstitle build) |
