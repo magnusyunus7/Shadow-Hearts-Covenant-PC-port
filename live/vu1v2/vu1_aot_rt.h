@@ -1221,11 +1221,123 @@ namespace vu1aot
         lower(c, L, pc, bkReg, o);
     }
 
-    // claude-vu1v2: the same, force-inlined (simple lower ops only, chosen by aot_gen).
+    // claude-vu1v2: the same, force-inlined (simple lower ops only, chosen by aot_gen). The op is
+    // picked at compile time and only its case of lower() is emitted (copied verbatim), so the
+    // compiler never has to inline and prune the whole switch (that made the programs file take
+    // ~50 minutes to compile). Ops not listed here go through lower() itself.
+    VU1AOT_INLINE int32_t lowerBranchVi(const Ctx &c, uint8_t bkReg, uint8_t reg)
+    {
+        if (reg == 0u)
+            return 0;
+        if (bkReg != 0u && reg == bkReg)
+            return c.bk;
+        return c.st->vi[reg];
+    }
+
     template <uint32_t L>
     VU1AOT_INLINE void lowerI(Ctx &c, uint32_t pc, uint8_t bkReg, LowerOut &o)
     {
-        lower(c, L, pc, bkReg, o);
+        VU1State &s = *c.st;
+        constexpr uint32_t instr = L;
+        constexpr uint8_t opHi = (instr >> 25) & 0x7F;
+        constexpr uint32_t pcMask = 0x3FFFu;
+        constexpr uint8_t funct = instr & 0x3Fu;
+        constexpr uint8_t funct2 = static_cast<uint8_t>((instr & 0x3u) | ((instr >> 4) & 0x7Cu));
+        if constexpr (opHi == 0x00) // LQ
+        {
+            const uint32_t addr = (static_cast<uint32_t>(static_cast<int32_t>(s.vi[VIS(instr)] + IMM11(instr))) * 16u) & kDataMask;
+            _mm_store_ps(o.vf, _mm_loadu_ps(reinterpret_cast<const float *>(c.mem + addr)));
+        }
+        else if constexpr (opHi == 0x01) // SQ
+        {
+            o.addr = (static_cast<uint32_t>(static_cast<int32_t>(s.vi[VIT(instr)] + IMM11(instr))) * 16u) & kDataMask;
+            std::memcpy(o.words, s.vf[FS(instr)], 16);
+        }
+        else if constexpr (opHi == 0x04) // ILW
+        {
+            constexpr uint8_t dest = (instr >> 21) & 0xF;
+            const uint32_t addr = (static_cast<uint32_t>(static_cast<int32_t>(s.vi[VIS(instr)] + IMM11(instr))) * 16u) & kDataMask;
+            constexpr int comp = (dest & 0x8) ? 0 : (dest & 0x4) ? 1 : (dest & 0x2) ? 2 : 3;
+            uint32_t v;
+            std::memcpy(&v, c.mem + addr + comp * 4, 4);
+            o.vi = static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFF));
+        }
+        else if constexpr (opHi == 0x05) // ISW
+        {
+            o.addr = (static_cast<uint32_t>(static_cast<int32_t>(s.vi[VIS(instr)] + IMM11(instr))) * 16u) & kDataMask;
+            const uint32_t val = static_cast<uint32_t>(static_cast<uint16_t>(s.vi[VIT(instr)] & 0xFFFF));
+            o.words[0] = o.words[1] = o.words[2] = o.words[3] = val;
+        }
+        else if constexpr (opHi == 0x08) // IADDIU
+        {
+            constexpr int16_t imm = static_cast<int16_t>((instr & 0x7FF) | ((instr >> 10) & 0x7800));
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] + imm);
+        }
+        else if constexpr (opHi == 0x09) // ISUBIU
+        {
+            constexpr int16_t imm = static_cast<int16_t>((instr & 0x7FF) | ((instr >> 10) & 0x7800));
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] - imm);
+        }
+        else if constexpr (opHi == 0x20) // B
+        {
+            o.taken = true;
+            o.target = (pc + 8 + IMM11(instr) * 8) & pcMask;
+        }
+        else if constexpr (opHi == 0x21) // BAL
+        {
+            o.taken = true;
+            o.target = (pc + 8 + IMM11(instr) * 8) & pcMask;
+            o.vi = static_cast<int32_t>((pc + 16) / 8);
+        }
+        else if constexpr (opHi == 0x28 || opHi == 0x29 || (opHi >= 0x2C && opHi <= 0x2F))
+        {
+            if constexpr (opHi == 0x28)
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) == static_cast<int16_t>(lowerBranchVi(c, bkReg, VIT(instr)));
+            else if constexpr (opHi == 0x29)
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) != static_cast<int16_t>(lowerBranchVi(c, bkReg, VIT(instr)));
+            else if constexpr (opHi == 0x2C)
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) < 0;
+            else if constexpr (opHi == 0x2D)
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) > 0;
+            else if constexpr (opHi == 0x2E)
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) <= 0;
+            else
+                o.taken = static_cast<int16_t>(lowerBranchVi(c, bkReg, VIS(instr))) >= 0;
+            o.target = (pc + 8 + IMM11(instr) * 8) & pcMask;
+        }
+        else if constexpr (opHi == 0x40 && funct == 0x30) // IADD
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] + s.vi[VIT(instr)]);
+        else if constexpr (opHi == 0x40 && funct == 0x31) // ISUB
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] - s.vi[VIT(instr)]);
+        else if constexpr (opHi == 0x40 && funct == 0x32) // IADDI
+        {
+            constexpr int16_t imm5 = static_cast<int16_t>(static_cast<int32_t>((instr >> 6) & 0x1F) << 27 >> 27);
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] + imm5);
+        }
+        else if constexpr (opHi == 0x40 && funct == 0x34) // IAND
+            o.vi = s.vi[VIS(instr)] & s.vi[VIT(instr)];
+        else if constexpr (opHi == 0x40 && funct == 0x35) // IOR
+            o.vi = s.vi[VIS(instr)] | s.vi[VIT(instr)];
+        else if constexpr (opHi == 0x40 && funct >= 0x3C && funct2 == 0x30) // MOVE
+            _mm_store_ps(o.vf, _mm_loadu_ps(s.vf[FS(instr)]));
+        else if constexpr (opHi == 0x40 && funct >= 0x3C && funct2 == 0x31) // MR32
+        {
+            o.vf[0] = s.vf[FS(instr)][1]; o.vf[1] = s.vf[FS(instr)][2]; o.vf[2] = s.vf[FS(instr)][3]; o.vf[3] = s.vf[FS(instr)][0];
+        }
+        else if constexpr (opHi == 0x40 && funct >= 0x3C && funct2 == 0x34) // LQI
+        {
+            const uint32_t addr = (static_cast<uint32_t>(static_cast<uint16_t>(s.vi[VIS(instr)])) * 16u) & kDataMask;
+            _mm_store_ps(o.vf, _mm_loadu_ps(reinterpret_cast<const float *>(c.mem + addr)));
+            o.vi = static_cast<int16_t>(s.vi[VIS(instr)] + 1);
+        }
+        else if constexpr (opHi == 0x40 && funct >= 0x3C && funct2 == 0x35) // SQI
+        {
+            o.addr = (static_cast<uint32_t>(static_cast<uint16_t>(s.vi[VIT(instr)])) * 16u) & kDataMask;
+            std::memcpy(o.words, s.vf[FS(instr)], 16);
+            o.vi = static_cast<int16_t>(s.vi[VIT(instr)] + 1);
+        }
+        else
+            lower(c, L, pc, bkReg, o);
     }
 
     // Scratch for upper results that are not written anywhere (dest 0 / VF0).

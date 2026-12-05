@@ -258,11 +258,14 @@ them with `stage.cmd s5` (also builds a replay exe and compares it with the old 
   the whole stretch; handing back to the interpreter early is always exact.
 * The cycle counter lives in a local per chunk; simple lower ops and the FMAC fast path are
   inlined instead of called.
-* Offline replays (Domremy, sky pan, collapse, battle): identical results, 1.40-1.46x faster.
-  In game, `PS2X_VU1_AOT_VERIFY` checked 201,833 runs against the interpreter: 0 mismatches.
+* Inlined lower ops pick their case at compile time (`if constexpr`, the case copied from
+  `lower()`); inlining the whole switch and letting the optimiser prune it made the programs
+  file take ~50 minutes to compile, now ~2 minutes.
+* Offline replays (Domremy, sky pan, collapse, battle): identical results, 1.43-1.49x faster.
+  In game, `PS2X_VU1_AOT_VERIFY` checked 201,833 + 153,419 runs against the interpreter: 0 mismatches.
 * Field bench against gsfront (busy machine, noisy): 16.5 -> 20.0, 27.3 -> 31.5, 26.4 -> 24.2
   guest vblanks/s (median); VU1 time per run 65 -> 36, 41 -> 26, 46 -> 32 us (about 30% less).
-  `PS2X_VU1_AOT=0` turns translation off. The programs file takes about 50 minutes to compile.
+  `PS2X_VU1_AOT=0` turns translation off.
 
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
