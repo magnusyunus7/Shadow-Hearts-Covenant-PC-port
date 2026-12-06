@@ -28,6 +28,8 @@ object, the script that patches the generated code is kept instead.
 | `PS2_RUNTIME_FUSION.obj`, `PS2_MEMORY.obj`, `ps2_vif1_interpreter.obj`, `ps2_pad.obj` (fast build) | `fast/` (see "Faster field build" below) | exitloop runtime, `capture/PS2_MEMORY.cpp`, `src/lib/ps2_vif1_interpreter.cpp`, `src/lib/ps2_pad.cpp` | Field speed-ups; linked as `ps2EntryRunner.vulkan-vifunpack.exe` |
 | `GS_CPU_BACKEND.obj` (titlesimd build) | `titlesimd/GS_CPU_BACKEND.cpp`, written by `titletri/patch_titletri.py` and then `titlesimd/patch_titlesimd.py` (+ `simd_tri.inc`); each folder's `build_bench.cmd` (`/arch:AVX2`) and `build_*.py` | `gstitle/GS_CPU_BACKEND.cpp` | Fast 4-bit palette-in-alpha sampling and 8-pixel (AVX2) triangle spans, same pixels (see below) |
 | `GS_FRONTEND.obj`, `GS_CPU_BACKEND.obj`, `PS2_MEMORY.obj`, `iop_*.obj`, `ps2_vif1_interpreter.obj`, `vu_core.obj` (speedpack build) | `vsyncsnap/`, `t4upload/`, `dmapool/`, `ioptrim/`, `vifbulk/`, `kickbulk/` (each: `patch_*.py`, the patched file, `build_*.py`); `speedpack/build_speedpack.py` links them | `gsasync2/GS_FRONTEND.cpp`, `titlesimd/GS_CPU_BACKEND.cpp`, eetimer2's `PS2_MEMORY.cpp`, tickbudget's IOP sources, `fast/ps2_vif1_interpreter.cpp`, `vu1/vu_core.cpp` | Six exact speed-ups with their own off switches (see "Speed pack" below) |
+| `iop_emulator.obj` (iopfast build) | `iopfast/iop_emulator.cpp` and `iopfast/iop_memory.h`, written by `iopfast/patch_iopfast.py`; `iopfast/build_iopfast.py` links them onto the speedpack build | `ioptrim/` sources | IOP interpreter fast path (see "IOP fast path" below) |
+| `iop_emulator.obj`, `PS2_RUNTIME_FUSION.obj` (gtlite build) | `gtlite/iop_emulator.cpp` + `gtlite/iop_spu2.h` (iopfast sources plus the SPU2 clock change) and `gtlite/live_probe.h` (spellstall's runtime is otherwise unchanged), written by `gtlite/patch_gtlite.py`; `gtlite/build_gtlite.py` | `iopfast/`, spellstall's runtime and `live_probe.h` | Two small game-thread savings (see "Lighter game thread" below) |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
 | `gpu_replay.obj`, `vk_loader.lib` | `vulkan/gpu_replay.cpp`, `gpu_replay.h`, `sprite.hlsl`, `vulkan.def` | new | Vulkan GS sprite replay; `vk_loader.lib` is `lib /def:vulkan.def` |
@@ -47,6 +49,7 @@ object, the script that patches the generated code is kept instead.
 | `game-code-patches/battle-entry` | `unity_613`, `unity_644` | Rebuilds the BATTLE entry units after the overlay config change |
 | `game-code-patches/battle-rng` | `rng-unity_101` | Guest RNG at `0x232cc8` recompiled from `main.toml` |
 | `game-code-patches/gy-entry` | `unity_666`, `unity_783` | lantern-entry's `FIELD.toml` plus an entry at `0x4ecd30` (Graveyard freeze) |
+| `game-code-patches/thunk-entry` | 42 FIELD units (`unity_666` bank and the units holding the 58 functions) | gy-entry's `FIELD.toml` plus 58 thunk entries (town freeze at `0x513600`; `find_thunks.py` finds them) |
 | `game-code-patches/gy-seam` | `unity_818` | Floor point-in-triangle test `0x505850` accepts points on a triangle edge (Graveyard intro) |
 
 ## Tools
@@ -61,7 +64,10 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-speedpack-test.cmd` (titlesimd plus the speed pack; `--all-off` = titlesimd),
+* `launchers/`: `run-thunkfix-test.cmd` (gtlite plus the town freeze fix, 58 FIELD thunk entries),
+  `run-gtlite-test.cmd` (iopfast plus the two game-thread savings; `--no-lite` = iopfast),
+  `run-iopfast-test.cmd` (speedpack plus the IOP fast path; `--no-fast` = speedpack,
+  `--check` compares), `run-speedpack-test.cmd` (titlesimd plus the speed pack; `--all-off` = titlesimd),
   `run-vifbulk-test.cmd`, `run-kickbulk-test.cmd`, `run-dmapool-test.cmd`, `run-ioptrim-test.cmd`,
   `run-vsyncsnap-test.cmd`, `run-t4upload-test.cmd` (titlesimd plus one speed-pack part each),
   `run-vuaot-test.cmd` (options and off switches), `run-gsfront-test.cmd` (timing plus
@@ -536,6 +542,72 @@ Bench (quiet machine, the playable launcher's GS settings, 3 interleaved rounds 
 at the 60 cap both ways (58.1, 57.8, 55.5 vs 59.5, 56.3, 57.9). The field is still limited by the
 VU1 worker (about 92% busy), now mostly the translated VU1 programs (about 65% of it).
 
+### IOP fast path (iopfast build, test)
+
+`run-iopfast-test.cmd` is the speedpack build with a faster IOP (sound CPU) interpreter. In a
+52-minute play session on the speedpack build the game thread, not the VU1 worker, was the busiest
+thread (83% busy), and the IOP interpreter running the sound driver (about 5.5 million
+instructions/s) was its largest single cost: about 35% of its samples in `executeInstruction`,
+`step` and `runCpu`.
+
+`runCpu` now runs batches of plain instructions (ALU, multiply/divide, branches and jumps, loads
+and stores to IOP RAM) through one inline loop: the instruction is read straight from RAM, the
+registers, load delay slot and branch delay slot are handled exactly as in `executeInstruction`,
+and stores mark the RAM bytes as owned as before. Anything else ends the batch and goes through
+the old `step()`: `jr ra` (the import stubs), COP0, syscall/break, overflow, misaligned or non-RAM
+addresses, reserved opcodes, a pending interrupt, the return sentinels, a waiting DMA start. A
+batch also stops exactly at the cycle where the old loop would hand out a DMA interrupt or a guest
+callback, so instruction counts, cycle counts and event order are unchanged. The `ostringstream`
+error path moved out of `step()`, so its stack frame is smaller.
+
+* `PS2X_IOP_FAST=0` (launcher `--no-fast`): old loop (= speedpack build).
+* `PS2X_IOP_FAST_CHECK=1` (launcher `--check`): every fast instruction also runs through the old
+  `executeInstruction` from the same state and registers, RAM and ownership bytes are compared.
+  Boot, title, save load and field: 235 million instructions, 0 differences.
+
+Bench (3 interleaved rounds against `--no-fast`): in the field the IOP interpreter went from
+about 12.4% to 7.5% of the game thread's samples for the same instructions; the field frame rate is
+unchanged (33.4, 33.7, 33.7 vs 35.5, 32.0, 33.1 mean; the field is limited by the VU1 worker).
+The gain shows where the game thread is the limit (busy scenes in normal play).
+
+### Lighter game thread (gtlite build, test)
+
+`run-gtlite-test.cmd` is the iopfast build plus two small savings on the game thread, found in the
+profile of a 52-minute play session (together about 2.8% of the game thread there):
+
+* `PS2X_SPU2_LOCK_SKIP`: `IopEmulator::runEeCycles` runs at every EE checkpoint (a few dozen EE
+  cycles) and took the SPU2 mutex, which the audio thread also takes, just to add the cycles to the
+  48 kHz accumulator. A frame is only due every 6144 EE cycles and the accumulator is only used on
+  the game thread, so the mutex is now taken only when a frame is due (then the old
+  `advanceEeCycles` runs). Same frames at the same points. `=0` takes the mutex every time again.
+* `PS2X_PROBE_STAT_MS` (default 250): the live probe read `probe.txt`'s timestamp, a file system
+  call, at every guest frame; now at most every 250 ms. Rules, pokes and per-frame output are
+  unchanged; an edited `probe.txt` is picked up within a quarter second. `=0` = every frame again.
+
+`--no-lite` turns both off (= the iopfast build). Field bench profile (2 rounds against
+`--no-lite`): probe timestamp reads 458 and 169 game-thread samples -> 41 and 37, SPU2 lock 250
+and 382 -> 27 and 0 (about 2% of the game thread). The field frame rate is limited by the VU1
+worker and does not change.
+
+### Town freeze fix (thunkfix build, test)
+
+Walking around a town froze the picture (black screen, music stopped) while the game kept running
+at 60 vblanks/s: the main program called `0x513600` in the FIELD overlay through a vtable (JALR from
+`0x409f44`) and the port had no code entry there (`[guest-branch:missing-target] ...
+target=0x513600`), so the main thread stopped. `0x513600` is a C++ "this" adjustor thunk
+(`j 0x512580` with `a0 -= 0x14` in the delay slot) placed after the end of `0x513550`; PS2Recomp
+only sees it as unreachable bytes of that function. Its twin at `0x5135f0` had an entry.
+
+`game-code-patches/thunk-entry/find_thunks.py` scans PS2Recomp's FIELD output for such thunks
+(a `j` with `addiu $a0, $a0, imm` in its delay slot, after a nop or a delay slot, so only reachable
+through a vtable) that have no entry: 58 (57 with `a0 -= 0x24` in the field object classes from
+`0x482610` to `0x4ecd20`, and `0x513600`); 3 more are reached by fall-through and need none. All 58
+get an entry (`FIELD.toml` = gy-entry's plus `ovl_entry_<addr>` for each; `build.cmd`, then
+`build.py`). Compared with gy-entry's output each of the 58 functions only gains one `case` and one
+label, plus the bank table; `build.py` compiles the 42 unity units that hold them and links them over
+the gtlite build as `ps2EntryRunner.vulkan-thunkfix.exe` (`run-thunkfix-test.cmd`, same options as
+`run-gtlite-test.cmd`).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -567,6 +639,9 @@ VU1 worker (about 92% busy), now mostly the translated VU1 programs (about 65% o
 | `PS2X_VIF_BULK` | VIF1 UNPACK vector by vector again (speedpack and vifbulk builds) |
 | `PS2X_VU1_KICK_BULK` | XGKICK catch-up one VU cycle at a time again (speedpack and kickbulk builds) |
 | `PS2X_DMA_POOL` | DMA buffers for the VU1/GIF worker allocated per transfer again (speedpack and dmapool builds) |
+| `PS2X_SPU2_LOCK_SKIP` | SPU2 mutex taken at every EE checkpoint again (gtlite build) |
+| `PS2X_PROBE_STAT_MS` | `0` = live probe reads `probe.txt`'s timestamp at every guest frame again (gtlite build; default 250 ms) |
+| `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |
 | `PS2X_GS_SNAP_SLOTS` | One VBlank snapshot buffer again (speedpack and vsyncsnap builds; `PS2X_GS_SNAP_PAR=0` = one-thread copy) |
 | `PS2X_GS_UPLOAD_SIMD` | T4HL/T4HH/T8H uploads one pixel at a time again (speedpack and t4upload builds) |
