@@ -372,6 +372,28 @@ copy plus `patch_tickbudget.py`), linked as `ps2EntryRunner.vulkan-tickbudget.ex
 * Replays: the petrify snapshot (stalled for 240 frames on fusion558) recovers at frame 30 and
   reaches phase 20; the Fusion snapshot still recovers the same way.
 
+### Pipelined GS drawing (gsasync2 build, test)
+
+`run-gsasync2-test.cmd` is the spellstall build with `gsasync2/GS_FRONTEND.cpp` (built by
+`gsasync2/build_front.cmd`) instead of the mtvu GS frontend, linked as `ps2EntryRunner.vulkan-gsasync2.exe`
+(`build_gsasync2.py`).
+
+* Field profile of the spellstall build: the game thread waited about a third of its time on the
+  VU1 worker, the worker on the GS front thread, and that thread on a full GS queue. The GS thread
+  was busy all the time: drawing its own share of each run of draws (~33%), waiting for the draw
+  helpers to finish theirs (~16%) and for GPU sprites (~16%), while the 8 helpers were ~62% idle.
+* The frontend is the asynchronous one from the 2026-12-03 battle experiment (claude-gsfast): runs
+  of draws go to 32 row strips that any helper draws, and the GS thread moves on, waiting only when
+  a later command reads or writes VRAM that a queued draw touches. `patch_gsasync2.py` makes its
+  strips follow the rasteriser's band height (4 rows since the gsraster build; it assumed 16, which
+  gave a wrong picture with the newer rasteriser).
+* Offline (`verify.sh`, gsbench with the mtvu and the new frontend): the same VRAM hash on all
+  16 saved GS captures plus the field and title captures at 1, 3 and 8 helpers, GPU and CPU-only
+  (72 of 72). Field capture replay about 10-20% faster.
+* Field bench (SA_01_U, interleaved with `PS2X_GS_ASYNC=0`, busy machine): 25.8 vs 20.2,
+  32.9 vs 32.7, 35.5 vs 31.8 guest vblanks/s.
+* `PS2X_GS_ASYNC=0` (launcher `--gs-sync`) is the old synchronous path.
+
 `fast/ps2_pad.cpp` and `pad_script.h` (`build_padscript.py`) add `PS2X_PAD_SCRIPT=<file>`, scripted
 pad presses for unattended benchmarks; they do nothing unless that variable is set.
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
@@ -398,6 +420,7 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_SHC_IDLE_SKIP2` | Flip-wait idle skip at 0x40A2D0 off (idle2 build) |
 | `PS2X_EE_TIMER_FAST` | Old EE timer update arithmetic (eetimer2 build) |
 | `PS2X_SHC_ATTACK_RECOVERY_LIST` | Attack-stall recovery needs an empty effect list again (fusion558 build) |
+| `PS2X_GS_ASYNC` | GS thread draws its own share and waits for the helpers again (gsasync2 build) |
 | `PS2X_SHC_ATTACK_RECOVERY_SPELL` | Attack-stall recovery ignores spells (flags 0x61) again (spellstall build) |
 | `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
 | `PS2X_GS_TITLE_FAST` | Single-threaded palette uploads and table texel reads again (gstitle build) |
