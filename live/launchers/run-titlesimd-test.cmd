@@ -1,0 +1,157 @@
+@echo off
+setlocal
+rem Faster GS triangle drawing (claude-titlesimd): the gy-seam build (run-gyseam-test.cmd), but
+rem   the GS helper threads fill triangles 8 pixels at a time (AVX2) and read 4-bit palette
+rem   textures (the title screen emblem layers) without the generic sampler. Same picture
+rem   (checked on all saved GS captures).
+rem   PS2X_GS_SIMD_TRI=0 (or --no-simd) turns the 8-pixel part off; PS2X_GS_T4_FAST=0 the 4-bit
+rem   palette part.
+set "PS2X_GS_SIMD_TRI="
+set "PS2X_GS_T4_FAST="
+if /i "%~1"=="--no-simd" set "PS2X_GS_SIMD_TRI=0"
+rem Everything below is run-gyseam-test.cmd.
+rem Graveyard intro fix (gy-seam): the gy-entry build (run-gyentry-test.cmd) with a floor seam
+rem   tolerance in the FIELD point-in-triangle test 0x505850. Entering the Graveyard, Yuri's first
+rem   steps from the spawn land 5e-8 left of the line where two floor triangles meet; with the PC's
+rem   float results neither triangle counted the point, so every step was undone, he stayed in the
+rem   exit zone and the game sent him back to AZ. An edge test now passes down to -1e-5 rad.
+rem   PS2X_GY_SEAM=0 (or --no-seam) turns it off (= run-gyentry-test.cmd).
+set "PS2X_GY_SEAM="
+if /i "%~1"=="--no-seam" set "PS2X_GY_SEAM=0"
+rem Everything below is run-gyentry-test.cmd.
+rem Graveyard freeze fix (gy-entry): the gsasync2 build (run-gsasync2-test.cmd) with one more FIELD
+rem   overlay entry point, 0x4ecd30. Entering the Graveyard called that function and the port had no
+rem   code for it, so the game stopped. --gs-sync works as in run-gsasync2-test.cmd.
+rem Everything below is run-gsasync2-test.cmd.
+rem Pipelined GS drawing (claude-gsasync2): the spellstall build, but the GS thread no longer draws
+rem   its own share of each run of draws and waits for the helpers. Runs go to 32 row strips that
+rem   any helper draws while the GS thread moves on; it only waits when a later command reads or
+rem   writes VRAM a queued draw touches. Same picture (checked on all saved GS captures).
+rem   PS2X_GS_ASYNC=0 (or --gs-sync) turns it off (= run-spellstall-test.cmd).
+set "PS2X_GS_ASYNC="
+set "PS2X_GS_ASYNC_DEFER="
+set "PS2X_GS_SPIN="
+if /i "%~1"=="--gs-sync" set "PS2X_GS_ASYNC=0"
+rem Everything below is run-spellstall-test.cmd.
+rem Spell stall fix (claude-spellstall): the fusion558 build, but the attack-stall recovery also
+rem   covers spells (attack flags 0x61, seen on an enemy petrify spell stuck at 2 of 3 hits).
+rem   PS2X_SHC_ATTACK_RECOVERY_SPELL=0 turns this part off.
+set "PS2X_SHC_ATTACK_RECOVERY_SPELL="
+rem Everything below is run-fusion558-test.cmd.
+rem Attack-stall recovery fix (claude-fusion558): the tickbudget build, but the existing recovery for
+rem   an attack whose last hit event never arrives (battle stuck, attacker back in idle pose) also
+rem   fires when the attacker still has its own attack effect attached (seen with Yuri's Fusion,
+rem   3 of 4 hits). Logs "[fusion-recovery] ... effects=...". PS2X_SHC_ATTACK_RECOVERY_LIST=0 = old
+rem   check; PS2X_SHC_ATTACK_RECOVERY=0 = recovery only for Fusion.
+set "PS2X_SHC_ATTACK_RECOVERY_LIST="
+if /i "%~1"=="--no-fix" set "PS2X_SHC_ATTACK_RECOVERY_LIST=0"
+rem Everything below is run-tickbudget-test.cmd.
+rem Sound tick fix (claude-tickbudget): the eetimer2 build, but IOP timer callbacks get 20,000,000
+rem   instructions instead of 100,000. The sound driver's sequencer tick (timer 5) sometimes needs
+rem   more; it was then restarted from the top at every fire and never finished (game frozen), or
+rem   with the old handling left a garbage interval (music stuck or silent). Callbacks over
+rem   100,000 instructions are logged ("[iop-timer] long handler"). PS2X_IOP_TIMER_BUDGET=100000
+rem   = the old allowance.
+set "PS2X_IOP_TIMER_BUDGET="
+rem Everything below is run-eetimer2-test.cmd.
+rem Faster EE timer update (claude-eetimer2): the idle2 build, but the EE timer update that runs at
+rem   every recompiled checkpoint is cheaper (cached GIF_STAT register, shift instead of 128-bit
+rem   multiply/divide for bus-clocked timers). Same counts and interrupts as before.
+rem   PS2X_EE_TIMER_FAST=0 turns it off; --no-fix turns off both this and the idle2 change.
+set "PS2X_EE_TIMER_FAST="
+if /i "%~1"=="--no-fix" set "PS2X_EE_TIMER_FAST=0"
+rem Everything below is run-idle2-test.cmd.
+rem Flip-wait idle skip (claude-idle2): the sndtimer build, but the frame loop's second wait for
+rem   the next vblank (0x40A2D0, until the vblank handler clears "flip pending") gets the same idle
+rem   skip as the first one: each pass credits 16384 EE cycles instead of 32, so emulated time
+rem   reaches the vblank without thousands of tiny steps. Vblanks stay paced to real time.
+rem   PS2X_SHC_IDLE_SKIP2=0 turns it off (= run-sndtimer-test.cmd).
+set "PS2X_SHC_IDLE_SKIP2="
+if /i "%~1"=="--no-fix" set "PS2X_SHC_IDLE_SKIP2=0"
+rem Everything below is run-sndtimer-test.cmd.
+rem Sound timer fix (claude-sndtimer): the audiodiag build, but an IOP timer callback that does not
+rem   return (instruction budget used up, or it yielded) keeps its timer running; before, its leftover
+rem   v0 could stop the sound driver's timer for good (music notes hang, then silence). Logs
+rem   "[iop-timer]" / "[iop-intr]" lines. PS2X_IOP_TIMER_KEEP=0 = old behaviour.
+set "PS2X_IOP_TIMER_KEEP=1"
+rem Everything below is run-audiodiag-test.cmd.
+rem Audio diagnostics (claude-audiodiag): the vu1v2 build plus one "[spu2]" line in the run log
+rem   every 2 s of game sound: notes started, voices sounding, peak levels before and after the
+rem   master volumes, streamed music data queued/played, volume registers. Sound is unchanged.
+rem Everything below is run-vu1v2-test.cmd.
+rem VU1 translator redesign (claude-vu1v2): the gsfront build with VU1 programs that check the
+rem   cycle budget once per stretch of instructions instead of on every one, keep the cycle
+rem   counter in a local and inline simple lower ops and the FMAC fast path (same results,
+rem   ~1.4x faster VU1 code offline). PS2X_VU1_AOT=0 turns translation off.
+rem Everything below is run-gsfront-test.cmd.
+rem GS front thread (claude-gsfront): the timing build, but the VU1 worker thread no longer
+rem   processes GS packets itself; it hands them, in order, to one more thread, so the two run
+rem   side by side in busy scenes (PS2X_GSFRONT=0 turns it off).
+rem Everything below is run-timing-test.cmd.
+rem Timing fix (claude-timing): the vudim build plus
+rem   bounded vblank debt: vblanks missed while the game ran slower than real time are no longer
+rem   replayed later as a fast-forward (up to ~200 vblanks/s); PS2X_VBLANK_MAX_DEBT=0 = old catch-up
+rem   idle skip back ON (with the debt bounded it no longer fast-forwards); EE timer batching stays OFF
+rem   live probe also rechecks probe.txt every half second (works in a frozen game) and has "now" rules
+rem Everything below is run-vudim-test.cmd.
+rem Dim-area speed-up (claude-vudim): the lantern build plus two more translated VU1 programs,
+rem   dumped in the dark area after the lantern (it ran a new 0x1e8 program in the interpreter).
+rem   PS2X_VU1_AOT=0 turns all VU1 translation off. Everything below is run-lantern-test.cmd.
+rem Lantern fix (lantern-entry): the gstitle build with one more FIELD overlay entry point,
+rem   0x514320. The main program calls it right after you get the lantern (dark area); the port
+rem   had folded it into 0x513a70 with no entry, so the main thread stopped and the game froze.
+rem Idle skip and EE timer batching are OFF here (they are suspected of the sound-driver freeze
+rem   and the battle with no characters). Everything below is run-gstitle-test.cmd.
+rem Fast build + title screen and picture fixes (claude-gstitle): run-fast-test.cmd plus
+rem   title screen speed-up: large palette texture uploads written by several threads, palette
+rem   texture reads inlined (PS2X_GS_TITLE_FAST=0 turns both off)
+rem   full-resolution picture: interlaced output shown with all 448 lines instead of alternating
+rem   224, which also removes the one-line up/down shake (PS2X_PRESENT_FIELDS=1 = old output)
+rem The fast build (claude-vifunpack) is the exitloop build plus four speed-ups, each with an
+rem off switch. About 40% faster in the Southampton field (20.7 -> ~29 guest vblanks/s):
+rem   F9 flip history off (PS2X_GSDUMP_HISTORY=0 below; set 90 to get F9 history back, ~13% slower)
+rem   GS command queue 4096 instead of 512 (PS2X_GS_QUEUE_FORCE below; empty it for 512)
+rem   vblank-wait idle skip (PS2X_SHC_IDLE_SKIP=0 turns it off)
+rem   EE timer batching (PS2X_EE_TIMER_BATCH=0 turns it off)
+rem   faster VIF1 UNPACK lane loop (PS2X_VIF_UNPACK_FAST=0 turns it off)
+rem Field trigger zone logging is off here (PS2X_ZONE_LOG=1 turns it back on).
+rem Graveyard return fix: a story entry into GY_00_D records the map left, so the Graveyard exit
+rem goes back to it instead of reloading the Graveyard. PS2X_GY_RETURN_FIX=0 turns it off.
+rem Live probe: edit probe.txt while the game runs; results go to probe.log (see live_probe.h).
+set "PS2X_AUDIO_STRETCH="
+set "PS2X_AUDIO_TARGET_MS="
+set "PS2X_AUDIO_STATS=1"
+set "PS2X_SPU2_REALTIME="
+set "PS2X_SPU2="
+set "PS2X_GS_FASTRAST="
+set "PS2X_GS_OWNPAR="
+set "PS2X_GS_OWNPAR_MIN="
+set "PS2X_GS_BAND_SHIFT="
+set "PS2X_GS_GPU_MIN_PIXELS="
+set "PS2X_SHC_SYNCPATH_NOWAIT="
+set "PS2X_SHC_SHATTER_SIGNAL="
+set "PS2X_GSDUMP_HISTORY=0"
+set "PS2X_GS_QUEUE_FORCE=4096"
+set "PS2X_SHC_IDLE_SKIP="
+set "PS2X_EE_TIMER_BATCH=0"
+set "PS2X_VIF_UNPACK_FAST="
+set "PS2X_MTVU="
+set "PS2X_MTVU_STRICT="
+set "PS2X_MTVU_AHEAD="
+set "PS2X_VU1_FAST="
+set "PS2X_VU1_AOT="
+set "PS2X_VU1_AOT_DUMP="
+set "PS2X_VU1_AOT_VERIFY="
+set "PS2X_VU1_AOT_VERIFY_KEY="
+if /i "%~1"=="--verify-key" set "PS2X_VU1_AOT_VERIFY=%~dp0vu1-aot-verify.bin"
+if /i "%~1"=="--verify-key" set "PS2X_VU1_AOT_VERIFY_KEY=1"
+set "PS2X_VU1_KEY_SAMPLE="
+set "PS2X_GS_CSR_REV="
+set "PS2X_EE_TIMER_REALTIME="
+set "PS2X_ZONE_LOG=0"
+set "PS2X_PROBE_FILE=%~dp0probe.txt"
+set "PS2X_PROBE_LOG=%~dp0probe.log"
+set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-titlesimd.exe"
+echo Fast runner + title speed-up + full-resolution picture (claude-gstitle)
+call "%~dp0run-vulkan-test.cmd" --fusion-test
+exit /b %ERRORLEVEL%

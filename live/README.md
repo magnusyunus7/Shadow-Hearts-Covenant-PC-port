@@ -1,7 +1,7 @@
 # Live build snapshot
 
-The playable Windows build (`ps2EntryRunner.vulkan-spellstall.exe`, started by
-`run-spellstall-test.cmd`, 2026-12-05; each build's section below says what it adds) is linked by hand from
+The playable Windows build (`ps2EntryRunner.vulkan-titlesimd.exe`, started by
+`run-titlesimd-test.cmd`, 2026-12-06; each build's section below says what it adds) is linked by hand from
 the normal CMake build of the patched PS2Recomp tree plus hand-built objects from
 several experiments. This folder records the source of each hand-built object as it
 was compiled on 2026-12-03 (later builds: dates in their sections). It is a snapshot, not a build: the scripts still point at
@@ -26,6 +26,8 @@ object, the script that patches the generated code is kept instead.
 | `PS2_RUNTIME_FUSION.obj` | `runtime/ps2_runtime_fusion.cpp`, `battle_assist.h` | `src/lib/ps2_runtime.cpp` | Battle attack-stall recovery for every command, fusion and voice recovery, worker-safe VU1 callbacks |
 | `PS2_RUNTIME_FUSION.obj` (exitloop build) | `exitloop/ps2_runtime_fusion.cpp`, `live_probe.h`, `build_exitloop.py` | `runtime/ps2_runtime_fusion.cpp` (vuaot copy) | Graveyard return fix and the live probe (see below); linked into the audio build as `ps2EntryRunner.vulkan-exitloop.exe` |
 | `PS2_RUNTIME_FUSION.obj`, `PS2_MEMORY.obj`, `ps2_vif1_interpreter.obj`, `ps2_pad.obj` (fast build) | `fast/` (see "Faster field build" below) | exitloop runtime, `capture/PS2_MEMORY.cpp`, `src/lib/ps2_vif1_interpreter.cpp`, `src/lib/ps2_pad.cpp` | Field speed-ups; linked as `ps2EntryRunner.vulkan-vifunpack.exe` |
+| `GS_CPU_BACKEND.obj` (titlesimd build) | `titlesimd/GS_CPU_BACKEND.cpp`, written by `titletri/patch_titletri.py` and then `titlesimd/patch_titlesimd.py` (+ `simd_tri.inc`); each folder's `build_bench.cmd` (`/arch:AVX2`) and `build_*.py` | `gstitle/GS_CPU_BACKEND.cpp` | Fast 4-bit palette-in-alpha sampling and 8-pixel (AVX2) triangle spans, same pixels (see below) |
+| `GS_FRONTEND.obj`, `GS_CPU_BACKEND.obj`, `PS2_MEMORY.obj`, `iop_*.obj`, `ps2_vif1_interpreter.obj`, `vu_core.obj` (speedpack build) | `vsyncsnap/`, `t4upload/`, `dmapool/`, `ioptrim/`, `vifbulk/`, `kickbulk/` (each: `patch_*.py`, the patched file, `build_*.py`); `speedpack/build_speedpack.py` links them | `gsasync2/GS_FRONTEND.cpp`, `titlesimd/GS_CPU_BACKEND.cpp`, eetimer2's `PS2_MEMORY.cpp`, tickbudget's IOP sources, `fast/ps2_vif1_interpreter.cpp`, `vu1/vu_core.cpp` | Six exact speed-ups with their own off switches (see "Speed pack" below) |
 | `GS_FRONTEND.obj` | `gs-frontend/GS_FRONTEND.cpp` | `src/lib/gs/gs_frontend.cpp` | Vulkan sprite path hooks and worker sync points |
 | `GS_CPU_BACKEND.obj` | `gs-cpu-backend/gs_cpu_backend.cpp` | `src/lib/gs/gs_cpu_backend.cpp` | Textured replay support for the Vulkan path |
 | `gpu_replay.obj`, `vk_loader.lib` | `vulkan/gpu_replay.cpp`, `gpu_replay.h`, `sprite.hlsl`, `vulkan.def` | new | Vulkan GS sprite replay; `vk_loader.lib` is `lib /def:vulkan.def` |
@@ -44,6 +46,8 @@ object, the script that patches the generated code is kept instead.
 | `game-code-patches/soul-charge` | `unity_247`, `register_functions` | Resume entry at `0x290f70` |
 | `game-code-patches/battle-entry` | `unity_613`, `unity_644` | Rebuilds the BATTLE entry units after the overlay config change |
 | `game-code-patches/battle-rng` | `rng-unity_101` | Guest RNG at `0x232cc8` recompiled from `main.toml` |
+| `game-code-patches/gy-entry` | `unity_666`, `unity_783` | lantern-entry's `FIELD.toml` plus an entry at `0x4ecd30` (Graveyard freeze) |
+| `game-code-patches/gy-seam` | `unity_818` | Floor point-in-triangle test `0x505850` accepts points on a triangle edge (Graveyard intro) |
 
 ## Tools
 
@@ -57,7 +61,10 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vuaot-test.cmd` (options and off switches), `run-gsfront-test.cmd` (timing plus
+* `launchers/`: `run-speedpack-test.cmd` (titlesimd plus the speed pack; `--all-off` = titlesimd),
+  `run-vifbulk-test.cmd`, `run-kickbulk-test.cmd`, `run-dmapool-test.cmd`, `run-ioptrim-test.cmd`,
+  `run-vsyncsnap-test.cmd`, `run-t4upload-test.cmd` (titlesimd plus one speed-pack part each),
+  `run-vuaot-test.cmd` (options and off switches), `run-gsfront-test.cmd` (timing plus
   the GS front thread), `run-timing-test.cmd` (vudim plus
   the bounded vblank debt, idle skip on, and the probe for frozen games), `run-vudim-test.cmd` (the lantern build plus the
   dark-area VU1 programs), `run-lantern-dump-test.cmd` (saves untranslated VU1 programs), `run-lantern-test.cmd` (gstitle
@@ -399,6 +406,136 @@ pad presses for unattended benchmarks; they do nothing unless that variable is s
 The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; the run log's
 `[gs-queue]` line shows the forced value. Zone logging is off in this launcher (`PS2X_ZONE_LOG=1`).
 
+### Graveyard freeze fix (gyentry build, test)
+
+Entering the Graveyard froze the game: the main program calls `0x4ecd30` in the FIELD overlay
+(JALR from `0x2237f8`), and PS2Recomp had folded that function into `0x4ecbd0` (it follows the jump
+stub at `0x4ecd10`), so it had no entry and the main thread stopped
+(`[guest-branch:missing-target] ... target=0x4ecd30`). Same kind of bug as the lantern freeze.
+`game-code-patches/gy-entry` regenerates the overlay with that entry (`FIELD.toml` = lantern-entry's
+plus `ovl_entry_004ECD30`; `build.cmd`, then `build.py`) and links the gsasync2 build with the new bank
+table and `0x4ecbd0` unit as `ps2EntryRunner.vulkan-gyentry.exe` (`run-gyentry-test.cmd`, which also
+takes `--gs-sync`). Only those two generated files change.
+
+### Graveyard intro fix (gyseam build, test)
+
+After the freeze fix, entering the Graveyard (`GY_00_D`) from AZ played the short intro and then
+sent Yuri straight back to AZ. The exit zone in front of the spawn point (z from -92.7 to -83.0)
+fires once the 2 s fade-in ends, and by then Yuri should have walked out of it (he spawns at
+(0, -84.1) and walks +z). In the port every step was undone: the object mover `0x511560` found no
+floor at the new position and restored the old one (`0x5121b8`).
+
+Yuri's yaw is 3.14159203, just under pi, so his first step moves x from 0 to -5.1e-8. The floor
+triangles meet on the line x = 0. The point-in-triangle test `0x505850` compares, for each edge,
+the atan2 angle of the edge with the angle from the edge's end vertex to the point (wrapped into
+(-pi, pi]) and rejects the point if the difference is below 0. For a point 5e-8 from a shared
+edge the difference is about -1e-6 for both triangles, so neither claims it. With x86 rounding the
+floor grid also picks the x >= 0 cell (`x + 100` rounds to exactly 100), and with PS2-style
+round-toward-zero the x < 0 triangle still fails by a few float steps. So copying the PS2's rounding
+mode alone does not fix it.
+
+`game-code-patches/gy-seam` (`seam_patch.py`, `build.py`) lets the three edge checks pass down to
+-1e-5 rad (`c.lt.s` at `0x505a08`, `0x505ac8`, `0x505b88`). It links the gyentry build with the patched
+`unity_818` as `ps2EntryRunner.vulkan-gyseam.exe` (`run-gyseam-test.cmd`; `--no-seam` or
+`PS2X_GY_SEAM=0` turns it off). Offline, on a RAM snapshot taken in the Graveyard, the floor lookup
+`0x5052e0` and the wall probe `0x505f50` now find floor at Yuri's step and at every x from -1e-5 to
+0. Results on a 0.5-unit grid around the spawn point are unchanged. In game, Yuri walks in and the
+Graveyard can be played through.
+
+### Faster GS triangle drawing (titlesimd build, test)
+
+`run-titlesimd-test.cmd` is the gyseam build with `titlesimd/GS_CPU_BACKEND.cpp` (the gstitle
+rasteriser plus the two changes below), linked as `ps2EntryRunner.vulkan-titlesimd.exe`. Build
+order: `titletri/build_bench.cmd` (source from `patch_titletri.py`) and `build_titletri.py`, then
+`titlesimd/build_bench.cmd` (`patch_titlesimd.py` adds `simd_tri.inc`) and `build_titlesimd.py`
+(which also writes the launcher).
+
+* Title screen profile (gyseam build, ~25 guest vblanks/s): the 8 GS helper threads were busy all
+  the time filling triangles, about 90 CPU cycles per pixel and ~3.9M pixels per picture. Most of
+  it is the rotating emblem layers: large alpha-blended triangles with 4-bit palette-in-alpha
+  (T4HH) textures.
+* titletri: T4HH and T4HL textures get their own sampler in the fast rasteriser instead of the
+  generic out-of-line `SampleTexture`, and `clampU8` is inlined (MSVC kept it out of line).
+  `PS2X_GS_T4_FAST=0` sends T4 textures back to `SampleTexture`. About 10% on its own.
+* titlesimd: `drawTriangleFast` fills 8 neighbouring pixels of a row at a time with AVX2. That
+  covers the edge test, depth test, colour and texture interpolation, point and bilinear sampling
+  for every texture kind except the generic one, texture function, fog, alpha test with every fail
+  mode, destination alpha test, blending, frame mask and 24-bit targets. The arithmetic is the same
+  and in the same order (no FMA, same float to integer conversions, exact rounding in the bilinear
+  filter), so the pixels are bit-identical. It runs only in parallel draw runs. A triangle it does
+  not cover is drawn by the old loop: frame and Z buffer in the same pages, a texture in pages the
+  same draw writes, or a buffer that would wrap past the end of VRAM. `PS2X_GS_SIMD_TRI=0`
+  (launcher `--no-simd`) turns it off. `PS2X_GS_SIMD_STATS=1` prints how many triangles took it
+  and describes the first ones that did not.
+* Offline (`verify.sh`, gsbench with the titletri and titlesimd backends): the same VRAM hash on all
+  16 saved GS captures plus the field and title captures, at 1, 3 and 8 helpers, GPU and CPU-only
+  (72 of 72). Every triangle of the title and field captures takes the new path. Title capture
+  replay 1.9 s -> 0.8 s.
+* Title bench (bench card, `title_bench.sh`, 30-50 s after Start, interleaved): 48.2 and 48.6
+  guest vblanks/s vs 28.5 and 29.2 with `PS2X_GS_SIMD_TRI=0`. Again on a quiet machine with the
+  playable launcher's GS settings (`PS2X_GS_VULKAN_BATCH=0`, `PS2X_GS_SMALL_RUN_PIXELS=2048`): 52.2
+  and 56.0 vs 31.7 and 33.6.
+* Field (SA_01_U, quiet machine, same settings): no change (41.8 and 37.3 vs 39.9 and 41.2). An
+  earlier field gain measured with another program running was noise. In the field the VU1 worker
+  is the limit, not the GS helpers.
+* The title is now limited by the GS thread (waiting for GPU sprites and the helpers, image
+  uploads, the vsync snapshot); the helpers are about 80% idle.
+
+### Speed pack (speedpack build, test)
+
+`run-speedpack-test.cmd` is the titlesimd build plus six changes, each built in its own folder
+(and as its own test exe with its own launcher, `run-<name>-test.cmd`) and linked together by
+`speedpack/build_speedpack.py`. All six give the same results as before; each has an off switch,
+and `--all-off` turns all six off (= the titlesimd build).
+
+Where the time goes in the field (SA_01_U, profile of the last 40 s of the bench): the VIF1/VU1
+worker (MTVU) is busy about 94% of the time and is the limit. The game thread waits for it (VSync
+mark backpressure) and the GS thread is half idle. In the worker, the translated VU1 programs took
+about 61%, VIF1 UNPACK about 20% and the XGKICK transfer to the GS about 10%.
+
+* vifbulk (`PS2X_VIF_BULK`): a VIF1 UNPACK command with CL >= WL is unpacked in one pass by a
+  loop made for its format (V1..V4 x 32/16/8 bits, V4-5), ROW mode (none, OFFSET, DIFFERENCE)
+  and whether the write mask applies. The old loop worked out every vector's address with two
+  divisions, re-read it and branched on format, mask and mode per vector. Lane rules unchanged
+  (V1 broadcasts, V2/V3 keep the lanes they do not write, ROW is added to all 4 lanes, masked
+  lanes take ROW/COL or keep their value). `PS2X_VIF_BULK_CHECK=1` (launcher `--check`) runs both
+  loops, the new one on a copy of VU1 memory and ROW, and compares: about 6 million commands from
+  boot through the title, a save load and the field, 0 differences. Unpacking went from about 20%
+  to about 9% of the worker.
+* kickbulk (`PS2X_VU1_KICK_BULK`): while a translated VU1 program runs, the XGKICK transfer catches
+  up in runs of qwords inside a GIFtag body instead of one VU cycle at a time (every qword still
+  lands on the same cycle; tags, errors and the end of the transfer go through the old code).
+  `kickbulk/build_replay.cmd` and `compare_kick.py` replay the Domremy and battle VU1 captures
+  with the old and new core: identical records, cycles, GIF checksum and machine state, 2-5%
+  faster replays.
+* dmapool (`PS2X_DMA_POOL`): the byte buffers that carry DMA data from the game thread to the
+  worker are reused instead of being allocated and freed for each transfer (large blocks came
+  from the OS each time: a page fault per 4 KB on the game thread). Game-thread memcpy time in
+  the field bench: 10.1% -> 3.7% of its samples.
+* ioptrim (`PS2X_IOP_TRIM`): the IOP interpreter skips per-instruction work that had nothing to
+  do: the import-stub lookup only runs on `jr ra`, the DMA hand-over only when a DMA start or
+  cancel is waiting, the guest-callback queue only when its first entry is due, and instruction
+  fetch reads IOP RAM directly. Same instructions in the same order. In the field those four
+  functions took 18.7% of the game thread; with the trim they are gone and the game thread waits
+  for the VU1 worker 24% of the time instead of 9%. The worker is the limit there, so the frame
+  rate does not change on its own (38.1 and 38.3 vs 40.0 and 40.4, within the bench noise); the
+  headroom matters where the game thread is the limit.
+* vsyncsnap (`PS2X_GS_SNAP_SLOTS`, `PS2X_GS_SNAP_PAR`): the VBlank VRAM snapshot that the window
+  shows goes into one of three buffers, so the GS thread never waits while the window thread
+  converts the previous frame, and the 4 MB copy is split over the thread pool. On the title,
+  snapshots went from 17-20% to 4-6% of the GS thread. With `PS2X_GS_PARSTATS=1` the `[gs:par]`
+  line adds `snap=count/copy ms/lock ms`.
+* t4upload (`PS2X_GS_UPLOAD_SIMD`): T4HL/T4HH/T8H texture uploads (the title re-uploads about
+  0.5 MB of T4HH per frame) write 8 pixels at a time with AVX2 masked loads/stores (in PSMCT32
+  pages the 8 pixels of an 8-aligned group of a row are 8 words of one block). `verify.sh`: same
+  VRAM on all 16 saved GS captures plus the field and title captures at 1, 3 and 8 helpers, GPU
+  and CPU-only (72 of 72). Title capture replay 0.68 s -> 0.61 s.
+
+Bench (quiet machine, the playable launcher's GS settings, 3 interleaved rounds against
+`--all-off`): field 43.5, 39.0 and 39.6 guest vblanks/s vs 38.2, 33.8 and 38.1 (about +11%); title
+at the 60 cap both ways (58.1, 57.8, 55.5 vs 59.5, 56.3, 57.9). The field is still limited by the
+VU1 worker (about 92% busy), now mostly the translated VU1 programs (about 65% of it).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -414,6 +551,7 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_SHC_SYNCPATH_NOWAIT` | Battle speed-up off (syncpath build) |
 | `PS2X_GS_FASTRAST` | Fast rasteriser paths off (gsraster build) |
 | `PS2X_GY_RETURN_FIX` | Graveyard return fix off (exitloop build) |
+| `PS2X_GY_SEAM` | Floor seam tolerance off; Graveyard sends Yuri back to AZ again (gyseam build) |
 | `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
 | `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
@@ -424,5 +562,13 @@ The launcher's own `[launcher] gs_queue=512` line is from the shared launcher; t
 | `PS2X_SHC_ATTACK_RECOVERY_SPELL` | Attack-stall recovery ignores spells (flags 0x61) again (spellstall build) |
 | `PS2X_VIF_UNPACK_FAST` | Old UNPACK lane loop (fast build) |
 | `PS2X_GS_TITLE_FAST` | Single-threaded palette uploads and table texel reads again (gstitle build) |
+| `PS2X_GS_T4_FAST` | T4HH/T4HL textures read through `SampleTexture` again (titlesimd build) |
+| `PS2X_GS_SIMD_TRI` | Triangles filled one pixel at a time again (titlesimd build) |
+| `PS2X_VIF_BULK` | VIF1 UNPACK vector by vector again (speedpack and vifbulk builds) |
+| `PS2X_VU1_KICK_BULK` | XGKICK catch-up one VU cycle at a time again (speedpack and kickbulk builds) |
+| `PS2X_DMA_POOL` | DMA buffers for the VU1/GIF worker allocated per transfer again (speedpack and dmapool builds) |
+| `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |
+| `PS2X_GS_SNAP_SLOTS` | One VBlank snapshot buffer again (speedpack and vsyncsnap builds; `PS2X_GS_SNAP_PAR=0` = one-thread copy) |
+| `PS2X_GS_UPLOAD_SIMD` | T4HL/T4HH/T8H uploads one pixel at a time again (speedpack and t4upload builds) |
 | `PS2X_PRESENT_FIELDS` | Set to `1` (not `0`): interlaced output shown per field again, half the lines (gstitle build) |
 | `PS2X_GSDUMP_HISTORY` | Not an off switch: number of flips F9 keeps (2 = the old two-flip history; 0 = no history, fast build only) |
