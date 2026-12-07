@@ -65,7 +65,10 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-entryfix-test.cmd` (thunkfix plus the main-program entry at `0x290f70`),
+* `launchers/`: `run-discswap-test.cmd` (rumble plus disc changes, Ctrl+F7),
+  `run-rumble-test.cmd` (stickfix plus controller vibration),
+  `run-stickfix-test.cmd` (entryfix plus full-range diagonal stick pushes),
+  `run-entryfix-test.cmd` (thunkfix plus the main-program entry at `0x290f70`),
   `run-thunkfix-test.cmd` (gtlite plus the town freeze fix, 58 FIELD thunk entries),
   `run-gtlite-test.cmd` (iopfast plus the two game-thread savings; `--no-lite` = iopfast),
   `run-iopfast-test.cmd` (speedpack plus the IOP fast path; `--no-fast` = speedpack,
@@ -637,6 +640,57 @@ the new `sub_00290F60` differs from the stock one only by the `0x290f70` entry c
 `build_mainentry.py` compiles the bank's unity unit and the new function and links them over the
 thunkfix build as `ps2EntryRunner.vulkan-entryfix.exe` (`run-entryfix-test.cmd`).
 
+### Controller stick: diagonals now run (stickfix build, test)
+
+On a controller the character only ran with the left stick pushed straight up, down, left or right;
+a full diagonal push walked. PC sticks report a round range: at a full diagonal push each axis reads
+about 0.71, so the pad bytes were about 37/218, while a DualShock 2 gives close to 0/255 on both axes
+in its corners, and the game decides walk or run from the axis values. `stickfix/patch_stickfix.py`
+changes the pad backend the builds link (claude-padscript's `ps2_pad.cpp`): both sticks are mapped
+from the round range onto the square one radially (direction kept, the larger axis gets the full
+push distance), and converted to bytes with rounding so a full push reaches 0 and 255. Straight
+pushes are unchanged (full left/up now give 0 instead of 1). `build_stickfix.py` links it over the
+entryfix build as `ps2EntryRunner.vulkan-stickfix.exe` (`run-stickfix-test.cmd`).
+
+### Controller vibration (rumble build, test)
+
+The game drives the DualShock 2 motors through `scePadSetActAlign` and `scePadSetActDirect`, and the
+port reports a pad with both motors, but both calls were empty stubs, so nothing vibrated.
+`rumble/patch_rumble.py` makes a copy of the runtime's `Kernel/Stubs/Pad.cpp` where SetActAlign
+stores the 6-byte actuator map and SetActDirect maps the game's bytes through it (small motor on/off,
+large motor 0-255, port 0). `rumble/rumble_xinput.cpp` sends them to the first XInput controller
+(large motor to the low-frequency motor, small to the high-frequency one), loading XInput on first
+use; raylib's desktop backend has no vibration. A watcher thread turns the motors off while the game
+is not reading the pad (freeze, exit) and back on when reads resume. Controllers that are not XInput
+(a DualShock 4/5 without a translation layer such as Steam Input) get no vibration.
+`build_rumble.py` links both objects ahead of `ps2_runtime.lib` over the stickfix build as
+`ps2EntryRunner.vulkan-rumble.exe` (`run-rumble-test.cmd`). Field speed is unchanged (4 alternating
+rounds against stickfix).
+
+### Disc changes (discswap build, test)
+
+The executable and the FIELD, BATTLE and OPENING overlays are byte-identical on both discs; only
+`SYSTEM.CNF`, `PKFINFO.TBL` and `LSD.PKB` differ. The game tells the discs apart by the boot file name
+in `SYSTEM.CNF` (the state machine at `0x228880` copies the 21 characters `cdrom0:\SLUS_210.4x;1`;
+`SSHSys::DiskChange` at `0x3eea10` records the wanted disc). The port used one disc image and folder
+for the whole run, so the game could never see disc 2.
+
+* `discswap/discswap_win.cpp`: Ctrl+F7 in the game window asks for the other disc;
+  `PS2X_DISC_SWAP_FILE=<file>` asks for the disc number written to the file (unattended tests);
+  `PS2X_START_DISC=2` starts on disc 2.
+* `discswap/patch_discswap.py`, `CD.cpp`: the change is applied on the game thread at the next
+  `sceCdInit`/`Read`/`SearchFile`/`Status`/`DiskReady`. It points the CD image and folder at the
+  other disc and clears the cached file-to-sector table, which would otherwise keep serving disc 1's
+  `SYSTEM.CNF`. Disc 2 is the disc 1 paths with `Disc 1` -> `Disc 2` and `disc1` -> `disc2`, or
+  `PS2X_CD_IMAGE_2` / `PS2X_CD_ROOT_2`.
+* `iop_cdvd.cpp` (IOP CD module): it opened the image once and kept the handle; it now reopens it
+  when the path changes.
+
+Checked with the bench save: started on disc 2, the game boots, loads the save and plays in the field
+(60 guest vblanks/s); live changes to disc 1 and back to disc 2 in the field keep it running. The
+story's own disc change prompt has not been reached yet. `build_discswap.py` links over the rumble
+build as `ps2EntryRunner.vulkan-discswap.exe` (`run-discswap-test.cmd`).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -670,6 +724,11 @@ thunkfix build as `ps2EntryRunner.vulkan-entryfix.exe` (`run-entryfix-test.cmd`)
 | `PS2X_DMA_POOL` | DMA buffers for the VU1/GIF worker allocated per transfer again (speedpack and dmapool builds) |
 | `PS2X_SPU2_LOCK_SKIP` | SPU2 mutex taken at every EE checkpoint again (gtlite build) |
 | `PS2X_PROBE_STAT_MS` | `0` = live probe reads `probe.txt`'s timestamp at every guest frame again (gtlite build; default 250 ms) |
+| `PS2X_PAD_SQUARE` | `0` = old stick conversion, round range per axis (stickfix build) |
+| `PS2X_PAD_RUMBLE` | `0` = no controller vibration (rumble build) |
+| `PS2X_PAD_RUMBLE_SCALE` | Vibration strength in percent, default 100 (rumble build) |
+| `PS2X_START_DISC` | `2` = start on disc 2 (discswap build; Ctrl+F7 changes discs) |
+| `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |
 | `PS2X_GS_SNAP_SLOTS` | One VBlank snapshot buffer again (speedpack and vsyncsnap builds; `PS2X_GS_SNAP_PAR=0` = one-thread copy) |

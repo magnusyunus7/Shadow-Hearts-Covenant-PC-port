@@ -10,14 +10,14 @@
     {"name": "First battle", "state": "done", "note": "Battle Basics advances and returns to the tower"},
     {"name": "Save and load (memory card)", "state": "done", "note": "saved and reloaded at Apoina Tower"},
     {"name": "Later field areas", "state": "done", "note": "Graveyard and the dark area after the lantern play through; roaming the first town"},
-    {"name": "Disc 2", "state": "todo"},
+    {"name": "Disc 2", "state": "partial", "note": "disc change works (Ctrl+F7), disc 2 boots and plays; story disc change not reached yet"},
     {"name": "Ending", "state": "todo"}
   ],
   "systems": [
     {"name": "Game code (recompiled)", "state": "done", "note": "main + 3 overlays + ZMAIN bank"},
     {"name": "Graphics (GS / VU1)", "state": "partial", "note": "full-resolution picture, fast rasteriser, battle shatter effect fixed"},
     {"name": "Movies (MPEG)", "state": "partial", "note": "story movies before and after the first room play"},
-    {"name": "Input", "state": "partial", "note": "keyboard verified; controller mapped, untested"},
+    {"name": "Input", "state": "done", "note": "keyboard and controller verified, controller vibration added"},
     {"name": "Sound", "state": "partial", "note": "field and battle audio play; stretched when the game runs slow"},
     {"name": "Speed", "state": "partial", "note": "roaming about 39-44 fps, title screen and menus full speed"},
     {"name": "Memory card", "state": "done", "note": "game save and load verified"}

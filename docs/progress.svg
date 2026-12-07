@@ -4,9 +4,9 @@
 <text x="876" y="44" fill="#8b949e" font-size="13" text-anchor="end">updated 2026-12-07 - green = done, amber = partial (counts half), grey = not yet</text>
 <rect x="24" y="70" width="852" height="372" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="102" fill="#e6edf3" font-size="20" font-weight="600">Story milestones</text>
-<text x="856" y="102" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">82%</text>
+<text x="856" y="102" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">86%</text>
 <rect x="44" y="114" width="812" height="10" rx="5" fill="#21262d"/>
-<rect x="44" y="114" width="664.4" height="10" rx="5" fill="#3fb950"/>
+<rect x="44" y="114" width="701.3" height="10" rx="5" fill="#3fb950"/>
 <circle cx="52" cy="147" r="6" fill="#3fb950"/>
 <text x="68" y="152" fill="#e6edf3" font-size="14">Boots (disclaimer + title logo)</text>
 <text x="856" y="152" fill="#8b949e" font-size="13" text-anchor="end">done</text>
@@ -34,17 +34,17 @@
 <circle cx="52" cy="355" r="6" fill="#3fb950"/>
 <text x="68" y="360" fill="#e6edf3" font-size="14">Later field areas</text>
 <text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">done - Graveyard and the dark area after the lantern play through; roaming the first town</text>
-<circle cx="52" cy="381" r="6" fill="#484f58"/>
+<circle cx="52" cy="381" r="6" fill="#d29922"/>
 <text x="68" y="386" fill="#e6edf3" font-size="14">Disc 2</text>
-<text x="856" y="386" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
+<text x="856" y="386" fill="#8b949e" font-size="13" text-anchor="end">partial - disc change works (Ctrl+F7), disc 2 boots and plays; story disc change not reached yet</text>
 <circle cx="52" cy="407" r="6" fill="#484f58"/>
 <text x="68" y="412" fill="#e6edf3" font-size="14">Ending</text>
 <text x="856" y="412" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
 <rect x="24" y="458" width="852" height="268" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="490" fill="#e6edf3" font-size="20" font-weight="600">Systems</text>
-<text x="856" y="490" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">64%</text>
+<text x="856" y="490" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">71%</text>
 <rect x="44" y="502" width="812" height="10" rx="5" fill="#21262d"/>
-<rect x="44" y="502" width="522.0" height="10" rx="5" fill="#3fb950"/>
+<rect x="44" y="502" width="580.0" height="10" rx="5" fill="#3fb950"/>
 <circle cx="52" cy="535" r="6" fill="#3fb950"/>
 <text x="68" y="540" fill="#e6edf3" font-size="14">Game code (recompiled)</text>
 <text x="856" y="540" fill="#8b949e" font-size="13" text-anchor="end">done - main + 3 overlays + ZMAIN bank</text>
@@ -54,9 +54,9 @@
 <circle cx="52" cy="587" r="6" fill="#d29922"/>
 <text x="68" y="592" fill="#e6edf3" font-size="14">Movies (MPEG)</text>
 <text x="856" y="592" fill="#8b949e" font-size="13" text-anchor="end">partial - story movies before and after the first room play</text>
-<circle cx="52" cy="613" r="6" fill="#d29922"/>
+<circle cx="52" cy="613" r="6" fill="#3fb950"/>
 <text x="68" y="618" fill="#e6edf3" font-size="14">Input</text>
-<text x="856" y="618" fill="#8b949e" font-size="13" text-anchor="end">partial - keyboard verified; controller mapped, untested</text>
+<text x="856" y="618" fill="#8b949e" font-size="13" text-anchor="end">done - keyboard and controller verified, controller vibration added</text>
 <circle cx="52" cy="639" r="6" fill="#d29922"/>
 <text x="68" y="644" fill="#e6edf3" font-size="14">Sound</text>
 <text x="856" y="644" fill="#8b949e" font-size="13" text-anchor="end">partial - field and battle audio play; stretched when the game runs slow</text>
