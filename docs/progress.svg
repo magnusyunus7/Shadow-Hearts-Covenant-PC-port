@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="750" viewBox="0 0 900 750" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="900" height="750" rx="10" fill="#0d1117"/>
 <text x="24" y="44" fill="#e6edf3" font-size="28" font-weight="700">Progress</text>
-<text x="876" y="44" fill="#8b949e" font-size="13" text-anchor="end">updated 2026-12-04 - green = done, amber = partial (counts half), grey = not yet</text>
+<text x="876" y="44" fill="#8b949e" font-size="13" text-anchor="end">updated 2026-12-07 - green = done, amber = partial (counts half), grey = not yet</text>
 <rect x="24" y="70" width="852" height="372" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="102" fill="#e6edf3" font-size="20" font-weight="600">Story milestones</text>
 <text x="856" y="102" fill="#e6edf3" font-size="20" font-weight="600" text-anchor="end">82%</text>
@@ -33,7 +33,7 @@
 <text x="856" y="334" fill="#8b949e" font-size="13" text-anchor="end">done - saved and reloaded at Apoina Tower</text>
 <circle cx="52" cy="355" r="6" fill="#3fb950"/>
 <text x="68" y="360" fill="#e6edf3" font-size="14">Later field areas</text>
-<text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">done - Graveyard exit and the dark area after the lantern play through</text>
+<text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">done - Graveyard and the dark area after the lantern play through; roaming the first town</text>
 <circle cx="52" cy="381" r="6" fill="#484f58"/>
 <text x="68" y="386" fill="#e6edf3" font-size="14">Disc 2</text>
 <text x="856" y="386" fill="#8b949e" font-size="13" text-anchor="end">not yet</text>
@@ -62,7 +62,7 @@
 <text x="856" y="644" fill="#8b949e" font-size="13" text-anchor="end">partial - field and battle audio play; stretched when the game runs slow</text>
 <circle cx="52" cy="665" r="6" fill="#d29922"/>
 <text x="68" y="670" fill="#e6edf3" font-size="14">Speed</text>
-<text x="856" y="670" fill="#8b949e" font-size="13" text-anchor="end">partial - roaming about 21-29 fps, title about 24 fps, menus full speed</text>
+<text x="856" y="670" fill="#8b949e" font-size="13" text-anchor="end">partial - roaming about 39-44 fps, title screen and menus full speed</text>
 <circle cx="52" cy="691" r="6" fill="#3fb950"/>
 <text x="68" y="696" fill="#e6edf3" font-size="14">Memory card</text>
 <text x="856" y="696" fill="#8b949e" font-size="13" text-anchor="end">done - game save and load verified</text>

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-29",
+  "updated": "2026-12-07",
   "milestones": [
     {"name": "Boots (disclaimer + title logo)", "state": "done"},
     {"name": "Pre-room story movie", "state": "done", "note": "picture and playback verified"},
@@ -9,16 +9,17 @@
     {"name": "Walk around the first area", "state": "done", "note": "Apoina Tower movement verified"},
     {"name": "First battle", "state": "done", "note": "Battle Basics advances and returns to the tower"},
     {"name": "Save and load (memory card)", "state": "done", "note": "saved and reloaded at Apoina Tower"},
+    {"name": "Later field areas", "state": "done", "note": "Graveyard and the dark area after the lantern play through; roaming the first town"},
     {"name": "Disc 2", "state": "todo"},
     {"name": "Ending", "state": "todo"}
   ],
   "systems": [
     {"name": "Game code (recompiled)", "state": "done", "note": "main + 3 overlays + ZMAIN bank"},
-    {"name": "Graphics (GS / VU1)", "state": "partial", "note": "room animation and hair verified, persistent pause overlay fixed"},
+    {"name": "Graphics (GS / VU1)", "state": "partial", "note": "full-resolution picture, fast rasteriser, battle shatter effect fixed"},
     {"name": "Movies (MPEG)", "state": "partial", "note": "story movies before and after the first room play"},
     {"name": "Input", "state": "partial", "note": "keyboard verified; controller mapped, untested"},
-    {"name": "Sound", "state": "partial", "note": "narration audible, full audio still unverified"},
-    {"name": "Speed", "state": "partial", "note": "busy cutscene median rose from 4.59 to 5.28 uploads per second"},
+    {"name": "Sound", "state": "partial", "note": "field and battle audio play; stretched when the game runs slow"},
+    {"name": "Speed", "state": "partial", "note": "roaming about 39-44 fps, title screen and menus full speed"},
     {"name": "Memory card", "state": "done", "note": "game save and load verified"}
   ]
 }
