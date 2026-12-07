@@ -50,6 +50,7 @@ object, the script that patches the generated code is kept instead.
 | `game-code-patches/battle-rng` | `rng-unity_101` | Guest RNG at `0x232cc8` recompiled from `main.toml` |
 | `game-code-patches/gy-entry` | `unity_666`, `unity_783` | lantern-entry's `FIELD.toml` plus an entry at `0x4ecd30` (Graveyard freeze) |
 | `game-code-patches/thunk-entry` | 42 FIELD units (`unity_666` bank and the units holding the 58 functions) | gy-entry's `FIELD.toml` plus 58 thunk entries (town freeze at `0x513600`; `find_thunks.py` finds them) |
+| `game-code-patches/main-entry` | ZMAIN bank unit (`unity_898`) plus one new unit for `sub_00290F60` | `main_overlay_entries.toml` plus an entry at `0x290f70` (array constructor called by FIELD) |
 | `game-code-patches/gy-seam` | `unity_818` | Floor point-in-triangle test `0x505850` accepts points on a triangle edge (Graveyard intro) |
 
 ## Tools
@@ -64,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-thunkfix-test.cmd` (gtlite plus the town freeze fix, 58 FIELD thunk entries),
+* `launchers/`: `run-entryfix-test.cmd` (thunkfix plus the main-program entry at `0x290f70`),
+  `run-thunkfix-test.cmd` (gtlite plus the town freeze fix, 58 FIELD thunk entries),
   `run-gtlite-test.cmd` (iopfast plus the two game-thread savings; `--no-lite` = iopfast),
   `run-iopfast-test.cmd` (speedpack plus the IOP fast path; `--no-fast` = speedpack,
   `--check` compares), `run-speedpack-test.cmd` (titlesimd plus the speed pack; `--all-off` = titlesimd),
@@ -607,6 +609,33 @@ get an entry (`FIELD.toml` = gy-entry's plus `ovl_entry_<addr>` for each; `build
 label, plus the bank table; `build.py` compiles the 42 unity units that hold them and links them over
 the gtlite build as `ps2EntryRunner.vulkan-thunkfix.exe` (`run-thunkfix-test.cmd`, same options as
 `run-gtlite-test.cmd`).
+
+### Missing-entry scans and the 0x290f70 fix (entryfix build, test)
+
+The Graveyard, lantern and town freezes were all calls through a pointer to code the port had no
+entry for. `ovlscan/ovlscan.py` (FIELD, BATTLE, OPENING) and `ovlscan/mainscan.py` (the main
+program) look for more: every address something points at (JAL targets and lui/addiu constants in
+main and overlay code, 32-bit words in main and overlay data, static ctors; the sources
+`C:/shc/scripts/ovlentries.py` uses) that sits right after an unconditional jump (`j`, `jr`, `b`)
+and its delay slot, so it is only reachable through that pointer, and that the generated code has
+no entry for (no function start, no entry `case`, no resolved jump-table `case`, no ZMAIN entry).
+`ovlentries.py` only accepted addresses after `jr ra`, which is how the thunks were missed.
+
+Results: on gy-entry's FIELD output the scan finds 60 (the 58 thunk-entry addresses and 2 more);
+with the thunk fix FIELD, BATTLE and OPENING have no real gaps left (the remaining hits are main
+program pointers into the other overlay at the same addresses, which are entries there). In the main
+program the hits are jump-table cases of the printf-style library code, nop padding, and one real
+gap: FIELD code at `0x4d56e0` passes `0x290f70`/`0x290fc0` as constructor/destructor (3 objects of
+0x18 bytes) to an array-construct helper, which calls `0x290f70` through a pointer. `0x290f70` is a
+function right after the adjustor thunk at `0x290f60`; PS2Recomp folded it into `sub_00290F60`.
+
+`game-code-patches/main-entry` regenerates the main program from `main_overlay_entries.toml` plus
+`ovlcall_00290F70@0x00290F70` and rebuilds the ZMAIN supplement bank (main functions that gained
+entries, consulted when the main table has no entry) with its 236 functions plus `sub_00290F60`.
+Built the same way without the new function, the bank is byte-identical to the stock ZMAIN bank;
+the new `sub_00290F60` differs from the stock one only by the `0x290f70` entry case and label.
+`build_mainentry.py` compiles the bank's unity unit and the new function and links them over the
+thunkfix build as `ps2EntryRunner.vulkan-entryfix.exe` (`run-entryfix-test.cmd`).
 
 ## Off switches
 
