@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-cdseek-test.cmd` (dsrumble plus the fix for battles with no characters),
+* `launchers/`: `run-heapfast-test.cmd` (gsbattle plus a faster guest free for battles),
+  `run-gsbattle-test.cmd` (cdseek plus five changes that lighten the GS thread),
+  `run-cdseek-test.cmd` (dsrumble plus the fix for battles with no characters),
   `run-dsrumble-test.cmd` (discswap2 plus DualShock 4 / DualSense vibration),
   `run-discswap2-test.cmd` (rumble plus disc changes, Ctrl+F7 at the game's disc prompt),
   `run-rumble-test.cmd` (stickfix plus controller vibration),
@@ -745,6 +747,75 @@ behaviour. Bench boot and field: loads fine, field speed unchanged (about 40 vbl
 `build_cdseek.py` links over the dsrumble build as `ps2EntryRunner.vulkan-cdseek.exe`
 (`run-cdseek-test.cmd`).
 
+### Lighter GS thread for battles and towns (gsbattle build, test)
+
+Battle profile (user play, cdseek's parent build): the VU1 worker waits on the GS packet thread,
+which waits on a full GS backend queue, and the GS backend thread is almost never idle. The GS
+thread is the battle limit, as in towns. About 29% of its time is spent waiting at fences for the draw
+helpers (texture uploads over pages that queued draws still read; the earlier fence experiments
+got nothing there), 13% waiting for GPU sprites, 8% loading CLUTs, 7% freeing finished command
+batches and about 8% working out each draw's VRAM page footprint. In the offline battle replay
+another 14% went to palette-format (T8H) texture uploads while the helpers sat idle.
+
+Five exact changes (`gsbattle/`):
+
+* `patch_reap.py` (frontend): finished command batches go to a small "reaper" thread to be
+  freed, instead of the GS thread freeing every command's buffers after the batch-end fence.
+  `PS2X_GS_REAP=0` frees them on the GS thread again.
+* `patch_foot.py` (frontend): a draw's page footprint and "samples its own target" test depend
+  only on its GSContext and PRIM.TME, so the last result is reused while those bytes are
+  unchanged. `PS2X_GS_FOOT_CACHE=0` recomputes them for every draw.
+* `patch_clut.py` (CPU backend): the clutfast CLUT load (CSM1 entry addresses computed once per
+  CBP), re-applied on the current backend. `PS2X_GS_CLUT_FAST=0` gives the old CLUT load.
+* `patch_clut.py` also lowers the size from which T8H/T4HL/T4HH uploads are written by several
+  threads (whole rows each, as for the title screen) from 65536 to 16384 pixels (timed
+  65536/16384/4096/1024). `PS2X_GS_UPLOAD_PAR_MIN=65536` gives the old size.
+* `patch_clut.py` also makes the CPU helpers draw sprites under 65536 pixels instead of the GPU
+  (gsraster's `PS2X_GS_GPU_MIN_PIXELS`, default was 0): the GS thread waits for every GPU sprite.
+  Timed 0 to 400000; 65536 was best. `PS2X_GS_GPU_MIN_PIXELS=0` sends every sprite to the GPU.
+
+`verify.sh` replays all GS captures with the live pair and the new pair: 72/72 identical VRAM.
+Offline replay time, 6 interleaved rounds, all five on vs all off: battle captures -16% and
+-9%, field capture -14% (mean; single runs vary by about 10%). In game the field is limited
+by VU1, not the GS, and stays the same (51.1/52.1 vs 51.6/52.0 vblank/s, order alternated). The
+bench saves have no random battles and their town (ND_00_U) already runs at 60, so battles and
+busy towns still need a real play test. `build_objs.cmd` then `build_gsbattle.cmd` link over the
+cdseek build as `ps2EntryRunner.vulkan-gsbattle.exe` (`run-gsbattle-test.cmd`, `--gs-old` turns
+all five off).
+
+Tried and dropped (no gain beyond noise): waking the helpers only when one sleeps (they
+usually sleep), smaller helper runs (`PS2X_GS_RUN_MAX` 8-64 instead of 256), GPU sprite
+batching (the playable launchers set `PS2X_GS_VULKAN_BATCH=0`; batches of 32 made no
+difference since sprites rarely come back to back), and a fresh PGO profile for the game exe
+(the one in use dates from 2026-11-29; the instrumented exe runs about 10x slower in game scenes,
+the training run never reached the field, and the field result was inside the noise).
+Bounds on the VU1 translated code (field limit): no FMAC flag work at all would be only
+1.18-1.22x faster on the replays, so exact flag elimination is not worth its risk.
+
+### Faster guest free for battles (heapfast build, test)
+
+User play profile of the gsbattle build (32 minutes: battles, towns, in-game cutscenes), set
+against the frame rate in the same run log:
+
+* Battles (about 50 vblank/s, 43-58): the game thread is the limit now (83% busy). The GS
+  thread and the VU1 worker are not full. Biggest game-thread items: the IOP sound driver's
+  timer callbacks in the IOP interpreter (13.5%), freeing game memory (`guestFree`, 7.8%),
+  EE timer updates (6%) and SPU2 mixing (5%).
+* Battle start and end: short dips to 23-28 vblank/s where the GS thread draws effects that
+  read their own render target by itself (the shatter transition, a full-screen sprite effect).
+* In-game cutscenes and the busiest areas (41-47 vblank/s): the VU1 worker is 85-93% busy, the
+  same limit as the field.
+
+`guestFree` found the block by walking the whole block list (over 12,000 blocks in a field run)
+and then walked it again to merge free neighbours. The list is sorted by address and always
+fully merged, so `heapfast/patch_heap.py` finds the block by binary search (falling back to the
+walk on a miss) and merges only the freed block's two neighbours. Same block list after every
+call, so the game gets the same addresses. Checked mode (`PS2X_GUEST_HEAP_FAST=2`, runs the old
+full merge after each free): 8192 frees in a field run, 0 mismatches. Field (VU1-bound) and the
+bench town (already at 60) are unchanged within noise; the battle gain needs a real play test.
+`build_heapfast.cmd` links over the gsbattle build as `ps2EntryRunner.vulkan-heapfast.exe`
+(`run-heapfast-test.cmd`, `--heap-old` = old free).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -785,6 +856,12 @@ behaviour. Bench boot and field: loads fine, field speed unchanged (about 40 vbl
 | `PS2X_PAD_RUMBLE_BT` | `1` = also vibrate DualShock 4 / DualSense on Bluetooth (dsrumble build; can stop the buttons working) |
 | `PS2X_START_DISC` | `2` = start on disc 2 (discswap build; Ctrl+F7 changes discs) |
 | `PS2X_IOP_CD_GATE` | CD completion callbacks run 128 IOP cycles after the command again (cdseek build) |
+| `PS2X_GS_REAP` | `0` = the GS thread frees finished command batches itself (gsbattle build) |
+| `PS2X_GS_CLUT_FAST` | `0` = old CLUT load, entry addresses computed every time (gsbattle build) |
+| `PS2X_GS_UPLOAD_PAR_MIN` | Pixels from which palette-format uploads use several threads, default 16384; `65536` = old (gsbattle build) |
+| `PS2X_GS_FOOT_CACHE` | `0` = draw page footprints computed for every draw (gsbattle build) |
+| `PS2X_GS_GPU_MIN_PIXELS` | Sprites under this many pixels are drawn by the CPU; default 65536 in the gsbattle build (was 0); `0` = all sprites on the GPU |
+| `PS2X_GUEST_HEAP_FAST` | `0` = guest free walks the whole block list again; `2` = checked mode (heapfast build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |

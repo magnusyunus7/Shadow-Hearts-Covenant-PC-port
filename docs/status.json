@@ -19,7 +19,7 @@
     {"name": "Movies (MPEG)", "state": "partial", "note": "story movies before and after the first room play"},
     {"name": "Input", "state": "done", "note": "keyboard and controller verified, controller vibration added"},
     {"name": "Sound", "state": "partial", "note": "field and battle audio play; stretched when the game runs slow"},
-    {"name": "Speed", "state": "partial", "note": "roaming about 39-44 fps, title screen and menus full speed"},
+    {"name": "Speed", "state": "partial", "note": "roaming about 48-60 fps, battles about 40-50, title screen and menus full speed"},
     {"name": "Memory card", "state": "done", "note": "game save and load verified"}
   ]
 }
