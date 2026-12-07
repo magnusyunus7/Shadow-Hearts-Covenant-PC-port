@@ -1,11 +1,14 @@
 @echo off
 setlocal
-rem Faster guest free (claude-heapfast): the gsbattle build (run-gsbattle-test.cmd), but freeing
-rem   game memory finds the block by binary search and only merges it with its two neighbours
-rem   instead of walking the whole block list twice (7.8% of the game thread in battles).
-rem   Same heap layout, same addresses. PS2X_GUEST_HEAP_FAST=0 = old code, =2 = checked mode.
+rem Lighter game thread for battles (claude-heapfast): the gsbattle build (run-gsbattle-test.cmd),
+rem   but freeing game memory finds the block by binary search and merges it only with its two
+rem   neighbours, allocating splits the block in place (one list shift instead of two), and the
+rem   EE timer option switches are read from plain globals. Same heap layout, same addresses.
+rem   PS2X_GUEST_HEAP_FAST=0 = old heap code (=2 = checked mode), PS2X_EE_TIMER_FLAG_CACHE=0 =
+rem   old switch reads; --heap-old = both old.
 set "PS2X_GUEST_HEAP_FAST="
-if /i "%~1"=="--heap-old" set "PS2X_GUEST_HEAP_FAST=0"
+set "PS2X_EE_TIMER_FLAG_CACHE="
+if /i "%~1"=="--heap-old" (set "PS2X_GUEST_HEAP_FAST=0" & set "PS2X_EE_TIMER_FLAG_CACHE=0")
 rem Everything below is run-gsbattle-test.cmd.
 rem Lighter GS thread (claude-gsbattle): the cdseek build (run-cdseek-test.cmd), but the GS thread
 rem   (the limit in battles and towns) does less: finished command batches are freed by a helper

@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-heapfast-test.cmd` (gsbattle plus a faster guest free for battles),
+* `launchers/`: `run-gifpool-test.cmd` (heapfast plus reused GIF packet buffers),
+  `run-heapfast-test.cmd` (gsbattle plus a faster guest heap and EE timer switch reads),
   `run-gsbattle-test.cmd` (cdseek plus five changes that lighten the GS thread),
   `run-cdseek-test.cmd` (dsrumble plus the fix for battles with no characters),
   `run-dsrumble-test.cmd` (discswap2 plus DualShock 4 / DualSense vibration),
@@ -792,7 +793,7 @@ the training run never reached the field, and the field result was inside the no
 Bounds on the VU1 translated code (field limit): no FMAC flag work at all would be only
 1.18-1.22x faster on the replays, so exact flag elimination is not worth its risk.
 
-### Faster guest free for battles (heapfast build, test)
+### Lighter game thread for battles (heapfast build, test)
 
 User play profile of the gsbattle build (32 minutes: battles, towns, in-game cutscenes), set
 against the frame rate in the same run log:
@@ -810,11 +811,44 @@ against the frame rate in the same run log:
 and then walked it again to merge free neighbours. The list is sorted by address and always
 fully merged, so `heapfast/patch_heap.py` finds the block by binary search (falling back to the
 walk on a miss) and merges only the freed block's two neighbours. Same block list after every
-call, so the game gets the same addresses. Checked mode (`PS2X_GUEST_HEAP_FAST=2`, runs the old
-full merge after each free): 8192 frees in a field run, 0 mismatches. Field (VU1-bound) and the
-bench town (already at 60) are unchanged within noise; the battle gain needs a real play test.
-`build_heapfast.cmd` links over the gsbattle build as `ps2EntryRunner.vulkan-heapfast.exe`
-(`run-heapfast-test.cmd`, `--heap-old` = old free).
+call, so the game gets the same addresses. Allocation erased the chosen free block and inserted
+its pieces (two shifts of the whole list tail); the block now becomes the first piece in place
+and only the others are inserted. Checked mode (`PS2X_GUEST_HEAP_FAST=2`: the old full merge after
+each free, the old insert on a copy for each allocation): field 16384 frees and 8192 allocations,
+town 8192 of each, 0 mismatches.
+
+`heapfast/patch_timer.py` (memory code): `advanceEeTimers` runs at every recompiled checkpoint and
+asked two option switches each time through function-local statics (1.1% of the game thread in
+battles). Each switch is now read once, on first use as before, into a plain global.
+`PS2X_EE_TIMER_FLAG_CACHE=0` asks the old functions every time.
+
+Town profiles (bench town at 60 vblank/s, 2 alternating pairs): the switch functions are gone from
+the game thread (0.8-0.9% before) and its busy share was 63%/57% new vs 66%/58% old. The town
+uses little heap, so the heap change shows only in battles, which the bench saves cannot reach.
+Field (VU1-bound) unchanged within noise. `build_heapfast.cmd` links over the gsbattle build as
+`ps2EntryRunner.vulkan-heapfast.exe` (`run-heapfast-test.cmd`, `--heap-old` = both changes off).
+
+Tried and dropped: the battle start/end dips. A frontend test that sends own-target draws to the
+helpers when their read texels and written pixels provably do not overlap (`ownsplit`) found no
+such draw in any capture: the only own-target draws captured are 128x128 in-place copies the CPU
+backend already splits, and no capture holds the shatter transition or the after-battle effect,
+so the change could not be checked and was not kept. Also looked at: the IOP sound driver (the
+fast interpreter is already tight; more needs a block cache or JIT), SPU2 mixing (plain per-voice
+work), the DMA chain copy (real data for the VU1 worker) and the per-function trace check
+(`PS2_FUNCTION_LOG_TRACKER` in the game objects, shared logging header).
+
+### Reused GIF packet buffers (gifpool build, test)
+
+In the play profile's cutscene stretch the VU1 worker spent about 3% of its time in the Windows
+heap for the GIF arbiter: every GIF packet was copied into a new buffer that was freed right
+after it was processed. `gifpool/patch_gifpool.py` builds the runtime's `ps2_gif_arbiter.cpp`
+with a small per-thread free list (at most 64 buffers of up to 1 MB) and links it ahead of
+`ps2_runtime.lib`. Same packets, same bytes, same order; the class layout is unchanged. Field
+profiles, 3 alternating pairs: the arbiter's heap time on the VU1 worker fell from 3.1% to 0.4%
+(286/274/265 samples to 32/44/36). In the field the VU1 worker is the limit, so this is worth
+about 2-3%, below the run-to-run noise of the field bench that day (33-41 vblank/s).
+`build_gifpool.cmd` links over the heapfast build as `ps2EntryRunner.vulkan-gifpool.exe`
+(`run-gifpool-test.cmd`, `--no-pool` = old buffers).
 
 ## Off switches
 
@@ -861,7 +895,9 @@ bench town (already at 60) are unchanged within noise; the battle gain needs a r
 | `PS2X_GS_UPLOAD_PAR_MIN` | Pixels from which palette-format uploads use several threads, default 16384; `65536` = old (gsbattle build) |
 | `PS2X_GS_FOOT_CACHE` | `0` = draw page footprints computed for every draw (gsbattle build) |
 | `PS2X_GS_GPU_MIN_PIXELS` | Sprites under this many pixels are drawn by the CPU; default 65536 in the gsbattle build (was 0); `0` = all sprites on the GPU |
-| `PS2X_GUEST_HEAP_FAST` | `0` = guest free walks the whole block list again; `2` = checked mode (heapfast build) |
+| `PS2X_GUEST_HEAP_FAST` | `0` = old guest free and allocation; `2` = checked mode (heapfast build) |
+| `PS2X_EE_TIMER_FLAG_CACHE` | EE timer option switches asked through the old functions every time (heapfast build) |
+| `PS2X_GIF_POOL` | GIF packet buffers allocated for every packet again (gifpool build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |

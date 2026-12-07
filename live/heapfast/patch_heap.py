@@ -109,5 +109,79 @@ sub('''    m_guestHeapBlocks[static_cast<size_t>(index)].free = true;
     }
 }''')
 
+# Allocation: the old code erased the chosen free block and inserted its 1-3 pieces (two shifts of the
+# whole tail of a 12,000-entry list); now the block becomes the first piece in place and only the
+# others are inserted. Same list. Checked mode also builds the list the old way and compares.
+sub('''        std::vector<GuestHeapBlock> replacement;
+        replacement.reserve(3);
+        if (prefixSize > 0u)
+        {
+            replacement.push_back({block.addr, prefixSize, true});
+        }
+        replacement.push_back({alignedAddr, allocSize, false});
+        if (suffixSize > 0u)
+        {
+            replacement.push_back({static_cast<uint32_t>(allocEnd), suffixSize, true});
+        }
+
+        m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+        m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+                                 replacement.begin(),
+                                 replacement.end());
+''',
+    '''        std::vector<GuestHeapBlock> replacement;
+        replacement.reserve(3);
+        if (prefixSize > 0u)
+        {
+            replacement.push_back({block.addr, prefixSize, true});
+        }
+        replacement.push_back({alignedAddr, allocSize, false});
+        if (suffixSize > 0u)
+        {
+            replacement.push_back({static_cast<uint32_t>(allocEnd), suffixSize, true});
+        }
+
+        const int heapMode = guestHeapFastMode();
+        if (heapMode == 0)
+        {
+            m_guestHeapBlocks.erase(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i));
+            m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i),
+                                     replacement.begin(),
+                                     replacement.end());
+        }
+        else
+        {
+            std::vector<GuestHeapBlock> oldWay;
+            if (heapMode >= 2)
+            {
+                oldWay = m_guestHeapBlocks;
+                oldWay.erase(oldWay.begin() + static_cast<std::ptrdiff_t>(i));
+                oldWay.insert(oldWay.begin() + static_cast<std::ptrdiff_t>(i), replacement.begin(), replacement.end());
+            }
+            // claude-heapfast: the block becomes the first piece; only the others are inserted.
+            m_guestHeapBlocks[i] = replacement[0];
+            if (replacement.size() > 1u)
+                m_guestHeapBlocks.insert(m_guestHeapBlocks.begin() + static_cast<std::ptrdiff_t>(i + 1u),
+                                         replacement.begin() + 1, replacement.end());
+            if (heapMode >= 2)
+            {
+                bool same = oldWay.size() == m_guestHeapBlocks.size();
+                for (size_t k = 0; same && k < oldWay.size(); ++k)
+                    same = oldWay[k].addr == m_guestHeapBlocks[k].addr && oldWay[k].size == m_guestHeapBlocks[k].size &&
+                           oldWay[k].free == m_guestHeapBlocks[k].free;
+                static uint64_t s_allocChecks = 0u, s_allocBad = 0u;
+                ++s_allocChecks;
+                if (!same)
+                {
+                    ++s_allocBad;
+                    std::fprintf(stderr, "[guest-heap] ALLOC MISMATCH at block %zu\\n", i);
+                }
+                if ((s_allocChecks & (s_allocChecks - 1u)) == 0u && s_allocChecks >= 1024u)
+                    std::fprintf(stderr, "[guest-heap] %llu allocations checked, %llu mismatches\\n",
+                                 static_cast<unsigned long long>(s_allocChecks), static_cast<unsigned long long>(s_allocBad));
+            }
+        }
+''')
+
 (here / 'ps2_runtime_fusion.cpp').write_text(src, encoding='utf-8')
 print('wrote ps2_runtime_fusion.cpp (guest heap fast free)')
