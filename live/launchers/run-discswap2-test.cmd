@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Disc change (claude-discswap): the rumble build (run-rumble-test.cmd) with disc changes. When the
+rem Disc change (claude-discswap, discswap2 = change also applied at every pad read): the rumble build (run-rumble-test.cmd) with disc changes. When the
 rem   game asks for the other disc, press Ctrl+F7 in the game window. Disc 2 is the disc 1 paths with
 rem   "Disc 1" -> "Disc 2" and "disc1" -> "disc2"; set PS2X_CD_IMAGE_2 / PS2X_CD_ROOT_2 to override.
 rem   set PS2X_START_DISC=2 to start on disc 2. Same options as run-rumble-test.cmd.
@@ -229,7 +229,7 @@ set "PS2X_EE_TIMER_REALTIME="
 set "PS2X_ZONE_LOG=0"
 set "PS2X_PROBE_FILE=%~dp0probe.txt"
 set "PS2X_PROBE_LOG=%~dp0probe.log"
-set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-discswap.exe"
+set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-discswap2.exe"
 echo Fast runner + title speed-up + full-resolution picture (claude-gstitle)
 call "%~dp0run-vulkan-test.cmd" --fusion-test
 exit /b %ERRORLEVEL%

@@ -38,14 +38,35 @@ helper = '''namespace ps2_stubs
             return s;
         }
 
-        void applyPendingDiscSwap()
+        // The game's disc state (gp-0x7D88 = 0x43FC68): 0 in normal play (boot, save load, field);
+        // SSHSys::DiskChange (0x3eea10 -> 0x228850) sets 3 while it asks for a disc. A change
+        // under a running game would make it read the wrong sectors: its file table (PKFINFO.TBL)
+        // gives disc 1 positions, which differ on disc 2 (a forced test change at the title made
+        // the save load jump into an overlay that was never loaded). So Ctrl+F7 is only taken
+        // while that state is not 0; forced requests (start disc, tests) do not wait.
+        constexpr uint32_t kDiscStateAddr = 0x43FC68u;
+
+        void applyPendingDiscSwap(uint8_t *rdram)
         {
             static bool haveDisc1 = false;
             static std::filesystem::path disc1Image, disc1Root;
             static int current = 1;
-            const int want = discSwapTake();
+            const int request = discSwapTake();
+            const int want = request & 0xFF;
             if (want == 0 || want == current)
                 return;
+            if ((request & 0x100) == 0)
+            {
+                uint32_t state = 0;
+                if (rdram)
+                    std::memcpy(&state, rdram + kDiscStateAddr, sizeof(state));
+                if (state == 0)
+                {
+                    std::fprintf(stderr, "[disc] ignored: the game is not asking for a disc (change discs only at its disc prompt)\\n");
+                    return;
+                }
+                std::fprintf(stderr, "[disc] the game is asking for a disc (state %u)\\n", state);
+            }
             const PS2Runtime::IoPaths &now = PS2Runtime::getIoPaths();
             if (!haveDisc1)
             {
@@ -87,7 +108,7 @@ sub('namespace ps2_stubs\n{\n', helper)
 
 for name in ('sceCdRead', 'sceCdDiskReady', 'sceCdInit', 'sceCdSearchFile', 'sceCdStatus'):
     sub(f'    void {name}(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)\n    {{\n',
-        f'    void {name}(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)\n    {{\n        applyPendingDiscSwap();\n')
+        f'    void {name}(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)\n    {{\n        applyPendingDiscSwap(rdram);\n')
 
 (here / 'CD.cpp').write_text(src)
 print('wrote', here / 'CD.cpp')
@@ -128,3 +149,41 @@ text = text.replace(old_member, '''        uint64_t imageHandle = 0u;
         bool virtualIsoBuilt = false;''')
 cdvd.write_text(text)
 print('wrote', cdvd)
+
+# The game does not always read the disc through the EE CD calls (in town it made none while the user
+# pressed Ctrl+F7, so the change waited forever). Also apply a pending change on every pad read (game
+# thread, every frame): CD.cpp exports discSwapPoll(), this folder's Pad.cpp (claude-rumble's patched
+# copy) calls it in scePadRead.
+cd_text = (here / 'CD.cpp').read_text()
+anchor = '''            discSwapSetCurrent(want);
+'''
+anchor = cd_text[cd_text.index(anchor):]
+anchor = anchor[:anchor.index('\n    }\n') + len('\n    }\n')]
+assert cd_text.count(anchor) == 1
+cd_text = cd_text.replace(anchor, anchor + '''
+    void discSwapPoll(uint8_t *rdram)
+    {
+        applyPendingDiscSwap(rdram);
+    }
+''')
+(here / 'CD.cpp').write_text(cd_text)
+
+pad = (here.parent / 'claude-rumble' / 'Pad.cpp').read_text()
+old = '''        if (port == 0)
+            rumblePadAlive();
+'''
+assert pad.count(old) == 1
+pad = pad.replace(old, '''        if (port == 0)
+        {
+            rumblePadAlive();
+            discSwapPoll(rdram); // claude-discswap
+        }
+''')
+old_decl = '''namespace ps2_stubs
+{
+'''
+assert pad.count(old_decl) == 1
+pad = pad.replace(old_decl, old_decl + '''    void discSwapPoll(uint8_t *rdram); // claude-discswap (CD.cpp)
+''')
+(here / 'Pad.cpp').write_text(pad)
+print('wrote', here / 'Pad.cpp')

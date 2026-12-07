@@ -1,5 +1,5 @@
-# Builds ps2EntryRunner.vulkan-discswap.exe: the rumble build plus disc changes (patch_discswap.py ->
-# CD.cpp and src/emulator/imports/iop_cdvd.cpp; discswap_win.cpp). CD.obj and discswap_win.obj go
+# Builds ps2EntryRunner.vulkan-discswap2.exe: the rumble build plus disc changes (patch_discswap.py ->
+# CD.cpp, Pad.cpp (rumble's + per-frame poll) and src/emulator/imports/iop_cdvd.cpp; discswap_win.cpp). CD.obj and discswap_win.obj go
 # ahead of ps2_runtime.lib, iop_cdvd.obj ahead of ps2_iop.lib, so they replace the libraries' copies.
 # Run from build_discswap.cmd.
 from pathlib import Path
@@ -18,7 +18,7 @@ subprocess.run(['py', '-3.13', '-I', str(here / 'patch_discswap.py')], check=Tru
 
 base = (stickfix / 'pad-compile.rsp').read_text()
 runtime_objs = []
-for name in ('CD', 'discswap_win'):
+for name in ('CD', 'discswap_win', 'Pad'):
     flags = base
     for old_path, new_path in ((stickfix / 'ps2_pad.obj', here / f'{name}.obj'),
                                (stickfix / 'stickfix-pad.pdb', here / f'{name}.pdb'),
@@ -44,21 +44,26 @@ options = (rumble / 'rumble-link.rsp').read_text()
 lib = '"C:\\shc\\port\\out\\dbg\\ps2xRuntime\\Release\\ps2_runtime.lib"'
 assert options.count(lib) == 1, lib
 options = options.replace(lib, ' '.join(f'"{o}"' for o in runtime_objs) + ' ' + lib)
+# This folder's Pad.cpp (claude-rumble's plus the per-frame disc change poll) replaces rumble's.
+rumble_pad = f'"{rumble / "Pad.obj"}"'
+assert options.count(rumble_pad) == 1, rumble_pad
+options = options.replace(rumble_pad + ' ', '')
+assert options.count(f'"{here / "Pad.obj"}"') == 1
 iop_lib = '"C:\\shc\\port\\out\\dbg\\ps2xIOP\\Release\\ps2_iop.lib"'
 assert options.count(iop_lib) == 1, iop_lib
 options = options.replace(iop_lib, f'"{iop_obj}" {iop_lib}')
-shutil.copyfile(game / 'vu-gs-rumble.pgd', game / 'vu-gs-discswap.pgd')
+shutil.copyfile(game / 'vu-gs-rumble.pgd', game / 'vu-gs-discswap2.pgd')
 assert options.count('vu-gs-rumble.pgd') == 1
-options = options.replace('vu-gs-rumble.pgd', 'vu-gs-discswap.pgd')
+options = options.replace('vu-gs-rumble.pgd', 'vu-gs-discswap2.pgd')
 assert options.count('ps2EntryRunner.vulkan-rumble.') >= 3
-options = options.replace('ps2EntryRunner.vulkan-rumble.', 'ps2EntryRunner.vulkan-discswap.')
+options = options.replace('ps2EntryRunner.vulkan-rumble.', 'ps2EntryRunner.vulkan-discswap2.')
 out = here / 'discswap-link.rsp'
 out.write_text(options, encoding='ascii')
 r = subprocess.run(['link', f'@{out}'], cwd=game, capture_output=True, text=True)
-(here / 'link-discswap.log').write_text(r.stdout + r.stderr)
+(here / 'link-discswap2.log').write_text(r.stdout + r.stderr)
 for line in (r.stdout + r.stderr).splitlines():
     if ' error ' in line.lower():
         print(line)
 if r.returncode != 0:
     raise SystemExit(1)
-print('Built', game / 'ps2EntryRunner.vulkan-discswap.exe')
+print('Built', game / 'ps2EntryRunner.vulkan-discswap2.exe')

@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-discswap-test.cmd` (rumble plus disc changes, Ctrl+F7),
+* `launchers/`: `run-cdseek-test.cmd` (dsrumble plus the fix for battles with no characters),
+  `run-dsrumble-test.cmd` (discswap2 plus DualShock 4 / DualSense vibration),
+  `run-discswap2-test.cmd` (rumble plus disc changes, Ctrl+F7 at the game's disc prompt),
   `run-rumble-test.cmd` (stickfix plus controller vibration),
   `run-stickfix-test.cmd` (entryfix plus full-range diagonal stick pushes),
   `run-entryfix-test.cmd` (thunkfix plus the main-program entry at `0x290f70`),
@@ -676,20 +678,72 @@ in `SYSTEM.CNF` (the state machine at `0x228880` copies the 21 characters `cdrom
 for the whole run, so the game could never see disc 2.
 
 * `discswap/discswap_win.cpp`: Ctrl+F7 in the game window asks for the other disc;
-  `PS2X_DISC_SWAP_FILE=<file>` asks for the disc number written to the file (unattended tests);
-  `PS2X_START_DISC=2` starts on disc 2.
-* `discswap/patch_discswap.py`, `CD.cpp`: the change is applied on the game thread at the next
-  `sceCdInit`/`Read`/`SearchFile`/`Status`/`DiskReady`. It points the CD image and folder at the
-  other disc and clears the cached file-to-sector table, which would otherwise keep serving disc 1's
-  `SYSTEM.CNF`. Disc 2 is the disc 1 paths with `Disc 1` -> `Disc 2` and `disc1` -> `disc2`, or
-  `PS2X_CD_IMAGE_2` / `PS2X_CD_ROOT_2`.
+  `PS2X_DISC_SWAP_FILE=<file>` asks for the disc number written to the file, `force <n>` changes at
+  once (unattended tests); `PS2X_START_DISC=2` starts on disc 2.
+* `discswap/patch_discswap.py`, `CD.cpp`: the change is applied on the game thread, at the next
+  `sceCdInit`/`Read`/`SearchFile`/`Status`/`DiskReady` or pad read (every frame; in town the game
+  made no EE CD calls, so a change waiting only for those never happened). It points the CD image
+  and folder at the other disc and clears the cached file-to-sector table, which would otherwise keep
+  serving disc 1's `SYSTEM.CNF`. Disc 2 is the disc 1 paths with `Disc 1` -> `Disc 2` and
+  `disc1` -> `disc2`, or `PS2X_CD_IMAGE_2` / `PS2X_CD_ROOT_2`.
+* Ctrl+F7 is only taken while the game asks for a disc: its disc state word (`0x43FC68`, gp-0x7D88)
+  is 0 through boot, save load and field play, and `SSHSys::DiskChange` sets it to 3. Otherwise the
+  request is ignored with a log line. Changing discs under a running game makes it read the wrong
+  sectors, as on a PS2: its file table (`PKFINFO.TBL`) holds disc 1 positions, which differ on disc 2.
+  A forced change on the title screen made the save load jump into an overlay that was never loaded.
 * `iop_cdvd.cpp` (IOP CD module): it opened the image once and kept the handle; it now reopens it
   when the path changes.
 
-Checked with the bench save: started on disc 2, the game boots, loads the save and plays in the field
-(60 guest vblanks/s); live changes to disc 1 and back to disc 2 in the field keep it running. The
-story's own disc change prompt has not been reached yet. `build_discswap.py` links over the rumble
-build as `ps2EntryRunner.vulkan-discswap.exe` (`run-discswap-test.cmd`).
+Checked on the bench save: started on disc 2, the game boots, loads the save and plays in the field;
+a request outside a disc prompt is ignored and play continues; with the disc state set to 3 through
+the live probe, the request changes to disc 2 at once and the field keeps running. The story's own
+disc prompt has not been reached yet. `build_discswap.py` links over the rumble build as
+`ps2EntryRunner.vulkan-discswap2.exe` (`run-discswap2-test.cmd`).
+
+### Vibration on PlayStation pads (dsrumble build, test)
+
+The rumble build only drives XInput pads. A DualShock 4 or DualSense without Steam Input or a
+translation driver is a plain HID game controller (DirectInput), so it never vibrated: the run log
+showed the game's vibration calls but no XInput pad. `dsrumble/rumble_pad.cpp` replaces
+`rumble/rumble_xinput.cpp` (same two entry points): an XInput pad is used if there is one, else a
+Sony pad found through SetupAPI/HID (vendor 054C; DualShock 4 05C4/09CC/0BA0, DualSense 0CE6/0DF2)
+gets its own output report, laid out as in SDL's HIDAPI drivers: DualShock 4 USB report 0x05
+(flags 0x01, rumble only, so the light bar is left alone), DualSense USB report 0x02. Bluetooth
+reports (0x11 / 0x31 with CRC32) are only sent with `PS2X_PAD_RUMBLE_BT=1`: they switch the pad to
+its extended input reports, which the standard Windows driver the port reads does not understand,
+so the buttons would stop working. Writes run on a sender thread, so a slow HID write never holds
+the game thread; the pad is looked for only once the game asks for vibration, then every 2 s.
+
+`dsrumble/rumble_test.cpp` (`build_test.cmd`, `rumble-test.exe` in the game folder) runs the same
+code without the game: both motors, the strong one, the weak one, then off. Played with a
+DualShock 4 on USB: vibration works. `build_dsrumble.py` links over the discswap2 build as
+`ps2EntryRunner.vulkan-dsrumble.exe` (`run-dsrumble-test.cmd`).
+
+### Battles with no characters (cdseek build, test)
+
+Now and then a battle started with only the arena: camera circling, music playing, no
+characters, no menu. Probed live in such a battle. The party actors waited for their models
+(battle resource slots still "requested"), and the main program's file loader had sent the
+first model (`/BTLDATA/CHR/007.BCM`) to the IOP file module FIO.IRX but never got a reply.
+FIO's own state, read from IOP memory, was "seek issued, waiting for the seek callback"
+(substate 47) with no callback pending.
+
+Cause: FIO calls `sceCdSeek` and only afterwards stores substate 47. Its CD callback stores 2
+("seek done"). The port finishes CD commands at once and ran the callback 128 IOP cycles later.
+When a slice end, the sound driver's timer handler or another callback fell between the call and
+FIO's store, the callback ran first and FIO overwrote "done" with "waiting", so FIO and every
+later file load waited forever. FIO's watchdog does not catch this case. On a PS2 a seek takes
+milliseconds, so the callback always comes after the store. Writing 2 into FIO's substate in
+the stuck game brought the characters and the battle menu back at once.
+
+Fix (`cdseek/patch_cdseek.py`, applied to the IOP emulator sources the current build uses): a
+cdvdman completion callback is held until the IOP thread that issued the command has run 256
+more instructions of its own, or about 27 ms of IOP time have passed (for a thread that blocks
+until the callback). The first few holds are logged as `[iop-cd] completion callback ... held`;
+they are normal, since FIO's callback is held on most reads. `PS2X_IOP_CD_GATE=0` gives the old
+behaviour. Bench boot and field: loads fine, field speed unchanged (about 40 vblank/s).
+`build_cdseek.py` links over the dsrumble build as `ps2EntryRunner.vulkan-cdseek.exe`
+(`run-cdseek-test.cmd`).
 
 ## Off switches
 
@@ -727,7 +781,10 @@ build as `ps2EntryRunner.vulkan-discswap.exe` (`run-discswap-test.cmd`).
 | `PS2X_PAD_SQUARE` | `0` = old stick conversion, round range per axis (stickfix build) |
 | `PS2X_PAD_RUMBLE` | `0` = no controller vibration (rumble build) |
 | `PS2X_PAD_RUMBLE_SCALE` | Vibration strength in percent, default 100 (rumble build) |
+| `PS2X_PAD_RUMBLE_HID` | `0` = no direct vibration for DualShock 4 / DualSense, XInput pads only (dsrumble build) |
+| `PS2X_PAD_RUMBLE_BT` | `1` = also vibrate DualShock 4 / DualSense on Bluetooth (dsrumble build; can stop the buttons working) |
 | `PS2X_START_DISC` | `2` = start on disc 2 (discswap build; Ctrl+F7 changes discs) |
+| `PS2X_IOP_CD_GATE` | CD completion callbacks run 128 IOP cycles after the command again (cdseek build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |
