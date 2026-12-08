@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-menusprite-test.cmd` (rtsmooth plus a faster in-game menu),
+* `launchers/`: `run-present-test.cmd` (menusprite plus a screen that keeps up in busy menus),
+  `run-menusprite-test.cmd` (rtsmooth plus a faster in-game menu),
   `run-rtsmooth-test.cmd` (timerbatch plus a smoothed game clock catch-up),
   `run-timerbatch-test.cmd` (iopscan with EE timer batching back on),
   `run-iopscan-test.cmd` (shard plus the sound driver's channel scans skipping idle
@@ -1030,6 +1031,54 @@ benches; `build_menusprite.cmd` links over the rtsmooth build as
 `ps2EntryRunner.vulkan-menusprite.exe`. `run-menusprite-test.cmd` is `run-rtsmooth-test.cmd` with
 this exe; `--menu-old` turns both changes off.
 
+### Screen kept up in busy menus (present build, test)
+
+The user found the save-point menu still rough with the menusprite build: about 12 fps while
+scrolling. The bench reproduces it with the user's latest save (a dungeon save point, Triangle, then
+scrolling): 9-13 frames per second on screen. The subway menu from the older bench save did not show
+it.
+
+The GS thread was busy in that menu, but the game still drew about 45 frames per second. Most of
+them never reached the screen. A profile showed the main thread spending 89% of its time in
+`GS::latchHostPresentationFrame`, waiting for the GS state lock (`m_stateMutex`). The thread that
+feeds the GS holds that lock for a whole GIF packet. When the GS thread's command queue is full, it
+sleeps inside `GSThreadedBackend::push` still holding it: 8.4 s of every 10 s in that menu. The
+screen only got the lock in the short gaps between packets.
+
+`present/patch_present.py` (GS frontend, `PS2X_PRESENT_NOWAIT`):
+
+* Every state lock in the frontend goes through a small guard that counts the thread's lock depth.
+* A thread that sleeps in `push()` or `drain()` while holding the lock sets a generation counter to
+  odd for the duration of the sleep.
+* The presentation thread tries the lock. If the lock is busy and the counter is odd, the holder is
+  asleep, and no one can change the GS state until it wakes. The presentation thread then reads the
+  display request without the lock, and uses it only if the counter did not move meanwhile.
+* While the presentation thread waits, other threads hold off taking the lock for up to 2 ms.
+  Without this, a thread that takes and drops the lock in a loop starved it, and one bench run
+  showed no frames at all.
+* The debugger's present event, which also needed the lock, is recorded at the next free lock (only
+  the latest one is kept).
+
+Bench (user's dungeon save, save-point menu while scrolling, `uploads_per_s`):
+
+| Build | Menu fps on screen |
+|---|---|
+| present, `PS2X_PRESENT_NOWAIT=0` (old) | 9-13 |
+| present, two runs | 27-40 |
+
+About a quarter of those uploads repeat the previous buffer. Counted as buffer switches, the screen
+showed about 27 new frames per second, against about 11 before. Title and field stayed at 57-59.
+`present/verify.sh` replays the 20 GS captures plus a capture of this menu: 88 of 88 identical VRAM
+(rendering is unchanged).
+
+`build_front.cmd` compiles the frontend and links the offline bench. `build_present.cmd` links
+`ps2EntryRunner.vulkan-present.exe` over the menusprite build. `run-present-test.cmd` is
+`run-menusprite-test.cmd` with this exe; `--present-old` turns the change off.
+
+A tried and dropped idea (no gain offline): drawing tiny draws on the GS thread itself so that the
+next texture upload needs no fence. It removed 90% of the fences, but drawing those sprites serially
+cost as much as the fences saved.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1081,6 +1130,7 @@ this exe; `--menu-old` turns both changes off.
 | `PS2X_EE_TIMER_RT_SMOOTH` | Timer 0 pacing follows each 100 ms window as measured again (rtsmooth build; 1-6 = averaging shift, default 2) |
 | `PS2X_GS_SPRITE_TAB` | Sprite texels worked out per pixel again (menusprite build) |
 | `PS2X_GS_FENCE_STEAL` | GS thread only waits for the draw helpers at fences (menusprite build) |
+| `PS2X_PRESENT_NOWAIT` | Screen waits for the GS state lock even while the GS feeder sleeps holding it (present build) |
 | `PS2X_IOP_SCAN_SKIP` | Sound driver channel scans run every channel again; `2` = check mode (iopscan build) |
 | `PS2X_GS_SHARD_SPLIT` | Draws that seem to read their own target always drawn on the GS thread again (shardsplit build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
