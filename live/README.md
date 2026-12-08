@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-shard-test.cmd` (gifpool plus shatter pieces on the GS helpers),
+* `launchers/`: `run-iopscan-test.cmd` (shard plus the sound driver's channel scans skipping idle
+  channels),
+  `run-shard-test.cmd` (gifpool plus shatter pieces on the GS helpers),
   `run-gifpool-test.cmd` (heapfast plus reused GIF packet buffers),
   `run-heapfast-test.cmd` (gsbattle plus a faster guest heap and EE timer switch reads),
   `run-gsbattle-test.cmd` (cdseek plus five changes that lighten the GS thread),
@@ -882,6 +884,37 @@ read the alpha byte of the frame they draw into (T8H texture at page 0), a real 
 `gsbench-shard.exe`. `PS2X_GS_PARSTATS=1` adds `ownShard=<count>`. `PS2X_GS_SHARDDEBUG=1` prints the
 first 16 draws still drawn serially.
 
+### Sound driver channel scans skip idle channels (iopscan build, test)
+
+In battles the game thread is the limit. About 26% of it goes to the IOP interpreter's fast path,
+almost all of it in the sound driver's timer ticks. A debug build counts IOP instructions by
+address (`iophist/`, `PS2X_IOP_PCHIST=1`). It shows that about a third of all IOP instructions are
+two loops in the game's sound driver (SDRV_IOP.IRX at 0x80400, loops at 0x82e4c and 0x82f14). Each
+one walks all 128 channels and calls a one-bit test for each, and very few bits are set. That is
+19 instructions per idle channel.
+
+`iopscan/patch_scan.py` handles the top of either loop in the fast path. It first checks the loop
+and the bit-test function word by word, reading the relocated mask address and call target from
+the code. Then it moves the channel counter straight to the next set bit, or out of the loop when
+there is none. The registers are left exactly as the skipped iterations would leave them. The
+skipped instructions are still counted (19 each) in the IOP instruction and cycle totals, so
+emulated IOP time and the timing of DMA interrupts and callbacks do not change. A skip is only
+taken when it fits in the fast path's budget, which already stops before any due event.
+
+Check mode (`PS2X_IOP_SCAN_SKIP=2`) predicts every skip and compares the channel counter and
+instruction count when the real loop gets there. Result: 65536 predictions, 0 mismatches.
+Predictions with a DMA interrupt or callback serviced in between are not compared, because the
+handler's instructions are in the same count.
+
+Field bench, about 5 minutes each, profiled, same exe: IOP fast-path samples on the game thread
+fell from 15576 to 12430 (−20%), and game-thread busy went from 62% to 59%. Field speed is
+unchanged (48.1 vs 47.8 vblank/s) because the field is VU1-bound. Battles, where the IOP is about a
+quarter of the game thread, should gain about 5% of game-thread time. That is not yet measured,
+because the bench script did not reach a battle in 300 s.
+
+`build_iopscan.cmd` links over the shard build as `ps2EntryRunner.vulkan-iopscan.exe`
+(`run-iopscan-test.cmd`, `--no-scan` = every channel).
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -930,6 +963,7 @@ first 16 draws still drawn serially.
 | `PS2X_GUEST_HEAP_FAST` | `0` = old guest free and allocation; `2` = checked mode (heapfast build) |
 | `PS2X_EE_TIMER_FLAG_CACHE` | EE timer option switches asked through the old functions every time (heapfast build) |
 | `PS2X_GIF_POOL` | GIF packet buffers allocated for every packet again (gifpool build) |
+| `PS2X_IOP_SCAN_SKIP` | Sound driver channel scans run every channel again; `2` = check mode (iopscan build) |
 | `PS2X_GS_SHARD_SPLIT` | Draws that seem to read their own target always drawn on the GS thread again (shardsplit build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
