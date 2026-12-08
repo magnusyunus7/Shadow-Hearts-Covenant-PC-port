@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-timerbatch-test.cmd` (iopscan with EE timer batching back on),
+* `launchers/`: `run-menusprite-test.cmd` (rtsmooth plus a faster in-game menu),
+  `run-rtsmooth-test.cmd` (timerbatch plus a smoothed game clock catch-up),
+  `run-timerbatch-test.cmd` (iopscan with EE timer batching back on),
   `run-iopscan-test.cmd` (shard plus the sound driver's channel scans skipping idle
   channels),
   `run-shard-test.cmd` (gifpool plus shatter pieces on the GS helpers),
@@ -949,6 +951,85 @@ depends on the encounter (40-50 vblank/s across runs), so no single fps figure i
 `timerbatch/make_launcher.py` writes `run-timerbatch-test.cmd` from `run-iopscan-test.cmd`. It uses
 the same exe and only drops `PS2X_EE_TIMER_BATCH=0`. `--no-batch` turns batching off again.
 
+### Smoothed game clock catch-up (rtsmooth build, test)
+
+The user played with batching on and saw no stalls. Battles in that session ran at 56-60 vblank/s,
+against about 50 before. The user did report short, random stutters, after which:
+
+* the judgement ring hand jumped past the ring;
+* battle motion lurched;
+* a menu cursor shot down;
+* the music went from slow to fast.
+
+Timer 0 drives the game's software clock. Since 2026-12-03 each emulated cycle counts k times for
+Timer 0, where k = host time / emulated time over the last 100 ms (1-6), and each window's k was
+applied as measured to the next 100 ms. With `PS2X_EE_TIMER_DEBUG=1`, a bench battle showed k
+swinging between 1.5 and 3.3 from one window to the next, with 28 values above 2. In the field it
+stays at about 1.0. So in battle the game clock ran in spurts, and after a one-off hiccup it raced
+for 100 ms.
+
+`rtsmooth/patch_rt.py` makes k a running average instead: each window moves it 1/4 of the way to
+the measurement (`PS2X_EE_TIMER_RT_SMOOTH`, default 2 = 1/4). The long-run level is the same. In
+the same bench battle k now steps smoothly, for example 2.03, 1.94, 1.94, 1.87, 2.03, 1.93. A
+sustained slowdown is still caught up within about half a second.
+
+`build_rtsmooth.cmd` links over the iopscan build as `ps2EntryRunner.vulkan-rtsmooth.exe`.
+`run-rtsmooth-test.cmd` is `run-timerbatch-test.cmd` with this exe; `--no-smooth` = old pacing.
+
+### Faster in-game menu (menusprite build, test)
+
+The user's last play profile had a 10-20 s stretch at about 18 fps with the GS thread busy. The run
+log shows `PAUSE 1` / `PAUSE 0` from the sound driver around it: it was the in-game menu (Triangle),
+and its music ran at about 0.3 speed (the audio stretch slowing down with the game). The bench
+reproduces it from the subway save: field 59 fps, menu 11-13 fps.
+
+A menu capture (`PS2X_GSDUMP_HISTORY=2` with `PS2X_GSDUMP_AT_FLIP`, which only fires while the flip
+history is on) shows what one menu frame draws:
+
+* several full-screen passes for the background effect: CT24 copies, untextured fills, and palette
+  sprites (T8H and T4HH) that read the frame buffer's alpha byte at half size with bilinear
+  filtering;
+* about 170 small elements, each as "upload a small texture into the frame buffer's alpha byte,
+  upload a CLUT, draw one sprite from it". The next upload overwrites the same texture, so the GS
+  thread waits for the draw helpers before every upload (about 350 waits per frame).
+
+Two exact changes:
+
+* `menusprite/patch_sprite.py` (CPU backend, `PS2X_GS_SPRITE_TAB`): for fst sprites,
+  `fastras::drawSpriteFast` computed the texel columns, rows and bilinear weights again for every
+  pixel (a float division, two float-fixed-float round trips, floor, four wrap calls and four
+  swizzled row lookups). Each of these depends only on the pixel's column or only on its row, so
+  they now come from tables made once per draw, with the same expressions. Texel reads keep their
+  order and skips, so a serial draw's texture page cache sees the same lookups.
+* `menusprite/patch_steal.py` (GS frontend, `PS2X_GS_FENCE_STEAL`): when the GS thread has to wait
+  for the helpers, it first draws the row strips no helper has picked up yet, claiming each one the
+  way a helper does. Each strip is still drawn by one thread, its runs in posting order, with a
+  texture page cache invalidated before every run.
+
+`menusprite/verify.sh` replays all 20 GS captures (battle, field, title and menu) with the live
+pair and the new one at 8/3/1 workers, GPU and CPU: 80 of 80 identical VRAM, for the sprite tables
+alone and for both changes together. Offline, one menu frame took 0.110-0.123 s with the live pair
+and 0.091-0.098 s with the sprite tables (both changes: 0.093 s).
+
+In game (bench, subway save, menu open, `uploads_per_s` over the last minute of each run):
+
+| Build | Menu fps |
+|---|---|
+| rtsmooth (old), two runs | 12-24 |
+| menusprite, both changes, two runs | 57-60 |
+| menusprite, `PS2X_GS_FENCE_STEAL=0` (tables only) | 57-60 |
+| menusprite, `PS2X_GS_SPRITE_TAB=0` (GS thread help only) | 40-51 |
+
+The sprite tables do most of it. In game they gain far more than offline, probably because the
+per-pixel float work competed with the game, VU1 and GS threads for the same cores. A screenshot
+confirmed the menu was open in the new build. The same tables also cover the serial CT24 sprite
+draws that held the GS thread in the user's slow stretch.
+
+`build_objs.cmd` and `build_front.cmd` compile the backend and frontend and link the offline
+benches; `build_menusprite.cmd` links over the rtsmooth build as
+`ps2EntryRunner.vulkan-menusprite.exe`. `run-menusprite-test.cmd` is `run-rtsmooth-test.cmd` with
+this exe; `--menu-old` turns both changes off.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -997,6 +1078,9 @@ the same exe and only drops `PS2X_EE_TIMER_BATCH=0`. `--no-batch` turns batching
 | `PS2X_GUEST_HEAP_FAST` | `0` = old guest free and allocation; `2` = checked mode (heapfast build) |
 | `PS2X_EE_TIMER_FLAG_CACHE` | EE timer option switches asked through the old functions every time (heapfast build) |
 | `PS2X_GIF_POOL` | GIF packet buffers allocated for every packet again (gifpool build) |
+| `PS2X_EE_TIMER_RT_SMOOTH` | Timer 0 pacing follows each 100 ms window as measured again (rtsmooth build; 1-6 = averaging shift, default 2) |
+| `PS2X_GS_SPRITE_TAB` | Sprite texels worked out per pixel again (menusprite build) |
+| `PS2X_GS_FENCE_STEAL` | GS thread only waits for the draw helpers at fences (menusprite build) |
 | `PS2X_IOP_SCAN_SKIP` | Sound driver channel scans run every channel again; `2` = check mode (iopscan build) |
 | `PS2X_GS_SHARD_SPLIT` | Draws that seem to read their own target always drawn on the GS thread again (shardsplit build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
