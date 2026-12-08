@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-gifpool-test.cmd` (heapfast plus reused GIF packet buffers),
+* `launchers/`: `run-shard-test.cmd` (gifpool plus shatter pieces on the GS helpers),
+  `run-gifpool-test.cmd` (heapfast plus reused GIF packet buffers),
   `run-heapfast-test.cmd` (gsbattle plus a faster guest heap and EE timer switch reads),
   `run-gsbattle-test.cmd` (cdseek plus five changes that lighten the GS thread),
   `run-cdseek-test.cmd` (dsrumble plus the fix for battles with no characters),
@@ -850,6 +851,37 @@ about 2-3%, below the run-to-run noise of the field bench that day (33-41 vblank
 `build_gifpool.cmd` links over the heapfast build as `ps2EntryRunner.vulkan-gifpool.exe`
 (`run-gifpool-test.cmd`, `--no-pool` = old buffers).
 
+### Battle-start shatter on the GS helpers (shardsplit build, test)
+
+The gifpool play session still dipped to 20-36 vblank/s for a few seconds at battle start, with the
+GS thread busy in the serial sprite and triangle path. Six F9 captures taken during the shatter
+show why. The screen breaks into about 2000 small textured triangles per frame. They draw into
+the frame buffer at page 0 and read the saved screen at page 336, declared as a 1024x1024 16-bit
+texture. That declared texture is 256 pages, so it runs past the end of VRAM and wraps onto the
+frame buffer. Every piece therefore counted as "samples its own render target" and the GS thread
+drew all of them itself. The pieces only use texels of the saved screen (rows below 448, pages
+336-447), so nothing they read is written.
+
+`shardsplit/patch_shard.py` changes only draws that fail the coarse own-target test. For those, it
+computes the texture pages the draw's vertices can reach: the UV (or S/Q, T/Q) bounding box
+widened by 2 texels, then clamp, region clamp or in-range repeat. This applies only to 32, 24 and
+16-bit textures without mipmapping. If those pages miss every page the draw writes, the helpers
+draw it with that footprint and later draws fence against it as usual. Anything else stays on the
+GS thread.
+
+Offline replays (gsbench, 5 passes) of the two captures with the shatter, old → new: 118 → 74 ms
+and 134 → 79 ms per replay. The other four shatter captures, an older battle capture, the field
+capture and the title capture are unchanged. All nine end with the same VRAM hash as the old
+frontend.
+
+About 2100 own-target draws per frame remain serial in these battles. They are tiny particles that
+read the alpha byte of the frame they draw into (T8H texture at page 0), a real overlap.
+
+`build_shard.cmd` links over the gifpool build as `ps2EntryRunner.vulkan-shard.exe`
+(`run-shard-test.cmd`, `--no-shard` = old path). `build_objs.cmd` builds the offline bench
+`gsbench-shard.exe`. `PS2X_GS_PARSTATS=1` adds `ownShard=<count>`. `PS2X_GS_SHARDDEBUG=1` prints the
+first 16 draws still drawn serially.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -898,6 +930,7 @@ about 2-3%, below the run-to-run noise of the field bench that day (33-41 vblank
 | `PS2X_GUEST_HEAP_FAST` | `0` = old guest free and allocation; `2` = checked mode (heapfast build) |
 | `PS2X_EE_TIMER_FLAG_CACHE` | EE timer option switches asked through the old functions every time (heapfast build) |
 | `PS2X_GIF_POOL` | GIF packet buffers allocated for every packet again (gifpool build) |
+| `PS2X_GS_SHARD_SPLIT` | Draws that seem to read their own target always drawn on the GS thread again (shardsplit build) |
 | `PS2X_CD_IMAGE_2`, `PS2X_CD_ROOT_2` | Disc 2 image and extracted folder if not next to disc 1's (discswap build) |
 | `PS2X_IOP_FAST` | Old IOP interpreter loop without the fast path (iopfast build; `PS2X_IOP_FAST_CHECK=1` compares both) |
 | `PS2X_IOP_TRIM` | Old per-instruction IOP interpreter loop (speedpack and ioptrim builds) |
