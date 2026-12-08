@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-iopscan-test.cmd` (shard plus the sound driver's channel scans skipping idle
+* `launchers/`: `run-timerbatch-test.cmd` (iopscan with EE timer batching back on),
+  `run-iopscan-test.cmd` (shard plus the sound driver's channel scans skipping idle
   channels),
   `run-shard-test.cmd` (gifpool plus shatter pieces on the GS helpers),
   `run-gifpool-test.cmd` (heapfast plus reused GIF packet buffers),
@@ -908,12 +909,45 @@ handler's instructions are in the same count.
 
 Field bench, about 5 minutes each, profiled, same exe: IOP fast-path samples on the game thread
 fell from 15576 to 12430 (−20%), and game-thread busy went from 62% to 59%. Field speed is
-unchanged (48.1 vs 47.8 vblank/s) because the field is VU1-bound. Battles, where the IOP is about a
-quarter of the game thread, should gain about 5% of game-thread time. That is not yet measured,
-because the bench script did not reach a battle in 300 s.
+unchanged (48.1 vs 47.8 vblank/s) because the field is VU1-bound.
+
+Battle bench from a subway save (SU_07_U), 40 s of the first random battle per run:
+
+| Run | Skip | Battle vblank/s (mean) | IOP fast path, game thread |
+|---|---|---|---|
+| 1 | on | 50.0 | 11.4% |
+| 2 | off | 40.8 | 11.0% |
+| 3 | on | 45.5 | 9.5% |
+| 4 | off | 45.5 | 9.4% |
+
+Each run meets a different encounter. In these battles the IOP is only about 10% of the game
+thread, against 26% in the play profile's battles, and no difference shows within the run-to-run
+noise.
 
 `build_iopscan.cmd` links over the shard build as `ps2EntryRunner.vulkan-iopscan.exe`
 (`run-iopscan-test.cmd`, `--no-scan` = every channel).
+
+### EE timer batching back on (timerbatch launcher, test)
+
+EE timer batching (fast build, `PS2X_EE_TIMER_BATCH`) adds up timer cycles and applies them when
+the next timer interrupt is due or the game touches a timer register, instead of at every
+checkpoint. It was turned off on 2026-12-04 only as a suspect for two stalls. Both were later
+traced to other causes and fixed:
+
+* the battle with no characters: the CD seek callback race (cdseek build);
+* the field freeze polling the sound driver's queue: the sound driver tick running past its
+  instruction budget (tickbudget build).
+
+The idle skip, the other suspect, has been back on since then. Batching never was.
+
+In bench battles (subway save) with batching off, `advanceEeTimers` was 7.3% of the game thread and
+the game thread was 83% busy. With batching on, a debug counter showed one flush per about 370
+checkpoints. `advanceEeTimers` fell to 1.5% and the game thread to 70% busy, with 25% of it now
+waiting for the VU1 worker. That battle is no longer limited by the game thread. Battle speed
+depends on the encounter (40-50 vblank/s across runs), so no single fps figure is given.
+
+`timerbatch/make_launcher.py` writes `run-timerbatch-test.cmd` from `run-iopscan-test.cmd`. It uses
+the same exe and only drops `PS2X_EE_TIMER_BATCH=0`. `--no-batch` turns batching off again.
 
 ## Off switches
 
