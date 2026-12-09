@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-present-test.cmd` (menusprite plus a screen that keeps up in busy menus),
+* `launchers/`: `run-nolog2-test.cmd` (present plus lighter game code),
+  `run-present-test.cmd` (menusprite plus a screen that keeps up in busy menus),
   `run-menusprite-test.cmd` (rtsmooth plus a faster in-game menu),
   `run-rtsmooth-test.cmd` (timerbatch plus a smoothed game clock catch-up),
   `run-timerbatch-test.cmd` (iopscan with EE timer batching back on),
@@ -1078,6 +1079,47 @@ showed about 27 new frames per second, against about 11 before. Title and field 
 A tried and dropped idea (no gain offline): drawing tiny draws on the GS thread itself so that the
 next texture upload needs no fence. It removed 90% of the fences, but drawing those sprites serially
 cost as much as the fences saved.
+
+### Lighter game code (nolog build, test)
+
+A battle profile of the game thread showed 3.4% in `ps2_log::fn_trace_enabled` and 1.1% in
+`ps2_log::log_entry`. The build compiles the recompiled game code with `AGRESSIVE_LOGS=1`, so every
+recompiled function runs `PS_LOG_ENTRY`: `log_entry` on entry and `log_exit` on exit. Each checks
+`fn_trace_enabled()`, the `PS2X_FNTRACE=1` switch for per-call tracing. That check is a
+function-local static behind a thread-safe init guard, and it was not inlined. It ran twice for
+every game function call, even with tracing off.
+
+`nolog/nolog.h` is forced in after the precompiled header when compiling the game code. It
+redefines `PS_LOG_ENTRY` to only call the diagnostic hook `ps2_log::g_ps2xFnEntryHook` when one is
+installed, so the trace tools (`trace/`) still work. Per-call `PS2X_FNTRACE` tracing is no longer
+compiled into this build. `ps2_log.h` is unchanged.
+
+`gen.py` takes the 929 unity files linked into the menusprite build (the three that later builds
+replaced, 101, 613 and 644, were rebuilt from the same newer sources). It compiles them with the
+original flags plus `/FI nolog.h`. The only runner sources newer than the linked objects are in those
+three files, and no header changed since. The big functions compiled on their own are left as
+they were. `build_nolog.cmd` compiles (about 25 minutes with `/MP8`; `/MP16` ran out of compiler
+heap) and links `ps2EntryRunner.vulkan-nolog2.exe` over the present build.
+
+Only the 877 stock units are swapped. The 52 units that earlier fixes rebuilt from their own patched
+sources (`thunk-entry` with the FIELD entry table, `main-entry`, `battle-assist`, `shatter`, `gy-seam`,
+`blessed-light-fix`, `soul-charge`, `battle-rng` and the two newer units) are linked exactly as before,
+with the old checks. The first nolog build swapped those too, which dropped their fixes: the user
+froze in the dark area after the lantern (`[guest-branch:missing-target] ... target=0x514320`, the
+entry the FIELD table adds). `run-nolog-test.cmd` in the game folder now forwards to
+`run-nolog2-test.cmd`.
+
+Bench (subway save, walk until a battle, battle part of each run, `uploads_per_s`):
+
+| Build | Battle fps |
+|---|---|
+| present, two runs | 40.5, 41.5 |
+| first nolog build (all 929 units), two runs | 44.5, 45.1 |
+
+The nolog2 build has not been benched yet. It should be close, since 52 units keep the checks. Field
+and title stayed at 58-60 in both. `run-nolog2-test.cmd` is `run-present-test.cmd` with this exe.
+The change is compiled in, so there is no switch: `run-present-test.cmd` is the same build with the
+checks.
 
 ## Off switches
 
