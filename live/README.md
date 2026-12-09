@@ -65,7 +65,11 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-nolog2-test.cmd` (present plus lighter game code),
+* `launchers/`: `run-vu1reg-test.cmd` (steady plus leaner translated VU1 programs),
+  `run-steady-test.cmd` (smooth plus every game frame shown, evenly),
+  `run-smooth-test.cmd` (darkbat plus steadier music in slow scenes),
+  `run-darkbat-test.cmd` (nolog2 plus dark-area battle VU1 programs, no clock catch-up),
+  `run-nolog2-test.cmd` (present plus lighter game code),
   `run-present-test.cmd` (menusprite plus a screen that keeps up in busy menus),
   `run-menusprite-test.cmd` (rtsmooth plus a faster in-game menu),
   `run-rtsmooth-test.cmd` (timerbatch plus a smoothed game clock catch-up),
@@ -1121,6 +1125,198 @@ and title stayed at 58-60 in both. `run-nolog2-test.cmd` is `run-present-test.cm
 The change is compiled in, so there is no switch: `run-present-test.cmd` is the same build with the
 checks.
 
+### Dark-area battles and no catch-up after slowdowns (darkbat build, test)
+
+The user's battles after the lantern ran at 12-17 fps, with the music at about a quarter speed. The
+VU1 worker was 100% busy, with `[vu1] ... untranslated 01e8=7482ms` per 10 s: these battles run
+`0x01e8` programs that differ from every translated one (the dark field's program, added in the
+vudim build, is another one), so they ran in the interpreter. `run-nolog2-dump-test.cmd` saved
+them (`PS2X_VU1_AOT_DUMP`, `vu1-aot-darkbattle.bin`, three programs).
+
+`vu1-aot-missing.bin` and `vu1-aot-dim.bin`, two of the inputs of the existing 17 programs, are gone,
+so the program file is not regenerated. `darkbat/build_darkbat.cmd` translates only the new dump
+with vu1v2's `aot_gen.exe`, and `merge.py` appends the three programs to vu1v2's `s5.cpp` unchanged:
+the new code goes in `namespace darkbat`, and its table rows follow the 17 old ones. None of the new
+hashes matches an old program. `build_darkbat.py` links the nolog2 build with it as
+`ps2EntryRunner.vulkan-darkbat.exe`. A bench boot reports `20 built in` and the field runs as before.
+The dark-area battle itself is not benched (no bench save there).
+
+The user also did not like how the game races ahead after a slowdown. That is Timer 0 paced to real
+time (up to 6 times fast while the emulator is slow, `PS2X_EE_TIMER_REALTIME`): the game clock makes
+up the lost time once the frame rate recovers. `run-darkbat-test.cmd` turns it off by default
+(`PS2X_EE_TIMER_REALTIME=0`), so a slow stretch plays slower and nothing speeds up afterwards.
+`--catchup` turns it back on. The generated programs are game-derived and stay out of the repo.
+
+### Steadier music in slow scenes (smooth build, test)
+
+With the darkbat build the user found busy scenes still slow down, and the speed and music still
+lurch. The play log shows why: the VU1 worker is 85-100% busy in those scenes (all programs
+translated now), so the game runs at 20-60 vblanks per second, changing within seconds. With
+Timer 0's catch-up off, that is plain slow motion, but the music follows it through the audio
+stretcher. The stretcher set its tempo on every host pull (about 10 ms) from the production rate
+averaged over 0.25 s, braked hard when under 60% of its 150 ms buffer was left, and snapped back to
+exactly 1 when the rate passed 0.98.
+
+`smoothaudio/patch_smooth.py` (`audio_stretch.h`, `PS2X_AUDIO_SMOOTH`). Once the game falls clearly
+behind (wanted tempo under 0.9, as before):
+
+* the rate is averaged over 1.5 s (`PS2X_AUDIO_SMOOTH_SEC`);
+* the wanted tempo is that rate times the buffer level (fill / target, 0.8 to 1.5), so the buffer
+  stays near the target;
+* the tempo moves towards it by at most 0.5 per second (`PS2X_AUDIO_SMOOTH_SLEW`), down and up;
+* the target is 250 ms instead of 150, with an overflow limit of 4 targets instead of 2.5;
+* the hard brake only acts under 30% of the target;
+* once the game keeps up again, extra buffered sound plays up to 4% fast (same pitch) until the
+  buffer is back near the target, so the sound does not stay behind the picture.
+
+When the game keeps up the output is still the input sample for sample.
+
+`iop_spu2.h` (and so the stretcher) is compiled into both `iop_emulator.obj` and `iop_memory.obj`,
+and the linker kept `iop_memory.obj`'s copy. The first smooth build only rebuilt the emulator
+object and so still ran the old code. `build_smooth.py` builds both from the same tree
+(`iop_memory.cpp` is identical to ioptrim's, and the headers only add methods).
+
+Offline (`build_test.cmd`, the audio build's test plus a battle-like swing between 0.5 and 0.9 speed
+and a slow stretch followed by full speed; tempo change summed per second of real time):
+
+| Case | Old | Smooth |
+|---|---|---|
+| swing 0.5/0.9 | 3.32 | 0.37 |
+| third speed | 1.63 | 0.55 |
+| half speed | 1.65 | 0.38 |
+| hitches | 2.01 | 0.52 |
+| slow, then full | 0.39 | 0.21 |
+
+All cases pass: full speed exact, no underruns, no clicks. In the bench battle (subway save,
+catch-up off, `PS2X_AUDIO_STATS=1`) the 2 s tempo averages changed by 0.037 per report instead of
+0.073, and never went under 0.82 (old: 0.57). There were no underruns or skips, with the buffer at
+240 ms.
+
+`run-smooth-test.cmd` is `run-darkbat-test.cmd` with `ps2EntryRunner.vulkan-smooth.exe`;
+`--audio-old` turns the change off.
+
+A tried and dropped idea (`claude-pace`, not linked): easing the game's own speed by pacing guest
+vblanks to a target rate. The target dropped at once and recovered by a few vblanks per second. It
+did not make the bench battle steadier (the game's speed changes within every second), and its
+first version held the battle at about 33 vblanks per second where the game managed about 50.
+
+### Every game frame on screen, evenly (steady build, test)
+
+After the smooth build, the user asked for the slow parts to be as steady as possible. The
+profile of their play session showed the busy scenes are VU1-bound: in the slowest 10 s
+stretches the VU1 worker was busy about 97% of the time, 55% of it in one translated program, and
+the game thread waited 60% of the time. An offline bound on the translator (VU1 replay with the
+FMAC flags and exact path skipped, `EXP_CHEAP_FMAC`) was only 1.15-1.38x, so that was set aside.
+
+New per-frame measurements (with `PS2X_FRAME_RATE_LOG`, every 5 s):
+
+* `[flip:src]` (scheduler): a change of DISPFB1/2 at a vblank is a game flip; vblanks per flip,
+  speed jerk (mean change of vblanks / host time from one flip to the next) and host jitter (mean
+  change of the time between flips).
+* `[frame:steady]` (window thread): the same for the flips the window thread shows.
+
+In the bench battle the game itself was steady: every flip exactly 2 vblanks apart, flip timing
+within about 5 ms. The window was not. It showed whichever per-vblank VRAM snapshot was newest
+when it looked, so about 1 frame in 10 was replaced before it was seen, and shown frame times
+varied by 21-32 ms.
+
+`steady/patch_flipq.py` (GS frontend, `PS2X_FLIP_QUEUE`, default on): a snapshot whose display
+buffer changed (a flip) is kept until the window thread has shown it. There are 5 slots instead of
+3; when all free ones hold waiting flips, the oldest is dropped rather than stalling the GS
+thread. `Present()` returns the oldest waiting flip first. `steady/patch_frames.py` (runtime)
+latches again while flips wait, one per host frame, and adds the window-side statistics.
+
+Bench battle, first 12 five-second windows after the battle starts:
+
+| | Game frames/s | Frames shown/s | Shown frame timing jitter |
+|---|---|---|---|
+| Flip queue off | 20.5 | 17.9 | 32 ms |
+| Flip queue on | 26.5 | 26.7 | 7.6 ms |
+
+The game also made more frames with the queue on, because the window thread no longer converts
+frames it then throws away.
+
+Tried and left off:
+
+* Display pacing (`PS2X_FRAME_PACE=1`, launcher `--pace-display`): hold a frame to show it at
+  its vblank time plus a steady delay. Shown timing jitter was 16-24 ms, worse than showing on
+  arrival, because the window loop runs at 60 Hz and holding a frame often moves it a whole host
+  frame later.
+* No vblank debt (`PS2X_VBLANK_MAX_DEBT_US=2000`, scheduler): removed the frames that cover 4 or
+  more vblanks, but the battle ran about 20% slower (41 vs 52 vblanks/s) and motion was not
+  steadier. The debt limit of 2 periods stays.
+* Eased vblank pacing (claude-pace, `PS2X_PACE=1`, now opt-in): no steadier, slower.
+* VU1 worker thread priority (`PS2X_MTVU_PRIORITY=2`, `steady/patch_mem.py` on claude-rtsmooth's
+  memory code): VU1 time per program run 26.6 -> 25.0 us, within run-to-run noise (22.9 in
+  another run), same frame rate. Off by default.
+
+`run-steady-test.cmd` is `run-smooth-test.cmd` with `ps2EntryRunner.vulkan-steady.exe`;
+`--flipq-old` turns the queue off. `steady_stats.py` summarises bench logs.
+
+### Leaner VU1 programs (vu1reg build, test)
+
+After the steady build the busy scenes were still VU1-bound, so the translated VU1 code was
+reworked once more. A sampling profile of the VU1 worker (`vu1reg/sampler.cpp`, `symprof.py`)
+showed no hotspot: the time is spread over the glue around every instruction. Most of it is flag
+work. Each FMAC instruction computes MAC and status flags, stages them in a pipeline slot and
+commits them four cycles later, but the game's 20 programs read the MAC flags in only 18 places
+(FMAND) and never read status or set it (no FSSET).
+
+`vu1reg/xform_flags.py` rewrites the translator's output (`programs.cpp`) after the fact:
+
+* It finds, per program, which MAC and status commits something can still read (backward
+  liveness over the nodes and their `goto`/`return` edges; a hand-back to the interpreter counts
+  as a read). MAC commits nobody reads are dropped (1593 of 1932). Status commits nobody reads
+  keep only the sticky bits (1597), since a later hand-back can see those.
+* Where nothing between an FMAC and its commit point can read the result flags, the FMAC uses
+  `fmacL`, which stages status and sticky but skips the MAC lanes (1270 of 2028).
+* Nodes it cannot follow (flag events inside branch blocks, a state event after an edge) are left
+  exactly as they were. Programs with FSSET get no status changes. Any other flag use it does not
+  recognise stops the build.
+
+`vu1reg/xform_plain.py` runs MAX, MINI, ITOF, FTOI and ABS on all four lanes with SIMD (406), and
+`vu1reg/xform_lower.py` inlines FCEQ, FCAND, FCOR, DIV, MTIR and MFP (288), with each case copied
+from `lower()`. `combine.py` keeps the old programs next to the new ones (`PS2X_VU1_REG=0`
+selects the old). `build_vu1reg.cmd` builds `ps2EntryRunner.vulkan-vu1reg.exe` and
+`run-vu1reg-test.cmd`. The generated programs are game-derived and stay out of the repo.
+
+Checks:
+
+* Offline replays (Domremy, sky pan, collapse, battle, and `p16-battle.bin`, the slow battle
+  program spliced into battle records by `splice.py`): identical machine state after every record,
+  1.05-1.16x faster.
+* Fuzz (`fuzz.cmd 100 8 40`): 320 random programs through the interpreter, the old translation and
+  the new one; full state compared at every stop, including MAC and status. 0 differences.
+* In game, `PS2X_VU1_AOT_VERIFY` (every run repeated on the interpreter and compared):
+  731,290 runs in the bench (field and a battle), 0 mismatches.
+
+In-game A/B (`ab.ps1`, four 150 s bench runs taken alternately; the bench's encounters are random,
+so runs are paired by scene):
+
+| | VU1 time per program run | VU1 worker busy | Guest vblanks/s |
+|---|---|---|---|
+| Field, old programs | 28.5 us | 56% | 58.6 |
+| Field, new programs | 23.5 us | 46% | 59.8 |
+| With a battle, old programs | 31.6 us | 64% | 54.5 |
+| With a battle, new programs | 24.3 us | 51% | 56.9 |
+
+The bench itself is not VU1-bound at this point, so its frame rate barely moves. The time saved
+matters in the scenes where the VU1 worker was the limit (busy battles, see the steady build).
+An earlier A/B without the inline lower ops measured 23.4 -> 20.7 us per run.
+
+Measured bounds and things tried (offline, on the slow battle program):
+
+* No float normalisation at all: 1.05x. No flag commits at all: 1.10x. FMAC with no checks or
+  flags at all: 1.34x. So the rest of the translator overhead is not in any one place.
+* Status register kept in a local per chunk (`xform_status.py`, `commitStatusL`): 0.99x, dropped.
+  Caching VU registers in locals: the loads it saves are store-forwarded hits, no gain.
+* Skipping the exact-result path when inputs are known normal: rejected, because the exact path can
+  keep a denormal or overflowed result, so it cannot be proven equal.
+
+`tbench.py` times replay exes alternately (min and median over rounds), `vustat.py` summarises
+the `[vu1]` lines of a run log (us per run, worker busy), and `ab.ps1` runs the bench alternately
+with and without `PS2X_VU1_REG`. `run-vu1reg-test.cmd --vu1-old` uses the old programs.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1138,6 +1334,9 @@ checks.
 | `PS2X_GY_RETURN_FIX` | Graveyard return fix off (exitloop build) |
 | `PS2X_GY_SEAM` | Floor seam tolerance off; Graveyard sends Yuri back to AZ again (gyseam build) |
 | `PS2X_AUDIO_STRETCH` | Old sound output, with gaps when the game is slow (audio build) |
+| `PS2X_AUDIO_SMOOTH` | Music tempo follows every swing of the game speed again (smooth build) |
+| `PS2X_FLIP_QUEUE` | The window shows only the newest vblank snapshot again, so frames can be lost (steady build) |
+| `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
 | `PS2X_SHC_IDLE_SKIP2` | Flip-wait idle skip at 0x40A2D0 off (idle2 build) |
