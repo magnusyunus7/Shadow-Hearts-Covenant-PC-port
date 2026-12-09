@@ -1493,6 +1493,70 @@ namespace vu1aot
             lower(c, L, pc, bkReg, o);
     }
 
+    // claude-vu1reg (xform_regs.py): the same operations, also returning the result, so the commit
+    // (blendV) can take it from a register. The staging slot is still written (write-through):
+    // handoffs and the next chunk read it from there.
+    template <uint32_t U>
+    VU1AOT_INLINE __m128 fmacIv(Ctx &c, float *out, int flagSlot)
+    {
+        alignas(16) float r[4];
+        uint32_t mac, status, sticky;
+        if (!fmacHead(c, U, r, mac, status, sticky))
+        {
+            fmacT<U>(c, out, flagSlot);
+            return _mm_loadu_ps(out);
+        }
+        const __m128 v = _mm_load_ps(r);
+        _mm_storeu_ps(out, v);
+        if (flagSlot >= 0)
+        {
+            c.flMac[flagSlot] = mac;
+            c.flStatus[flagSlot] = status;
+            c.flSticky[flagSlot] = sticky;
+        }
+        return v;
+    }
+    template <uint32_t U>
+    VU1AOT_INLINE __m128 fmacLv(Ctx &c, float *out, int flagSlot)
+    {
+        alignas(16) float r[4];
+        uint32_t mac, status, sticky;
+        if (!fmacHead(c, U, r, mac, status, sticky))
+        {
+            fmacT<U>(c, out, flagSlot);
+            return _mm_loadu_ps(out);
+        }
+        const __m128 v = _mm_load_ps(r);
+        _mm_storeu_ps(out, v);
+        if ((c.st->status & 0xC0u) == 0xC0u)
+        {
+            c.flStatus[flagSlot] = 0u;
+            c.flSticky[flagSlot] = 0u;
+        }
+        else
+        {
+            c.flStatus[flagSlot] = status;
+            c.flSticky[flagSlot] = sticky;
+        }
+        return v;
+    }
+    template <uint32_t U>
+    VU1AOT_INLINE __m128 plainVv(Ctx &c, float *out)
+    {
+        plainV<U>(c, out);
+        return _mm_loadu_ps(out);
+    }
+    VU1AOT_INLINE void blendV(float *reg, __m128 value, uint8_t lanes)
+    {
+        if (lanes == 0xFu)
+        {
+            _mm_storeu_ps(reg, value);
+            return;
+        }
+        const __m128 mask = _mm_load_ps(reinterpret_cast<const float *>(kLaneMask[lanes & 0xFu]));
+        _mm_storeu_ps(reg, _mm_blendv_ps(_mm_loadu_ps(reg), value, mask));
+    }
+
     // Scratch for upper results that are not written anywhere (dest 0 / VF0).
     inline thread_local alignas(16) float t_discard[4];
 }

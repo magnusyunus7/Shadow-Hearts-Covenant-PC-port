@@ -65,7 +65,12 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vu1reg-test.cmd` (steady plus leaner translated VU1 programs),
+* `launchers/`: `run-onelookup-test.cmd` (spu2silent plus one function lookup per guest call),
+  `run-spu2silent-test.cmd` (iopfast2 plus released sound voices stepping in one go),
+  `run-iopfast2-test.cmd` (iopvoice plus a faster IOP interpreter loop),
+  `run-iopvoice-test.cmd` (iopret plus sound driver loops skipping idle voices),
+  `run-iopret-test.cmd` (vu1reg plus lighter sound CPU returns and import calls),
+  `run-vu1reg-test.cmd` (steady plus leaner translated VU1 programs),
   `run-steady-test.cmd` (smooth plus every game frame shown, evenly),
   `run-smooth-test.cmd` (darkbat plus steadier music in slow scenes),
   `run-darkbat-test.cmd` (nolog2 plus dark-area battle VU1 programs, no clock catch-up),
@@ -1312,10 +1317,207 @@ Measured bounds and things tried (offline, on the slow battle program):
   Caching VU registers in locals: the loads it saves are store-forwarded hits, no gain.
 * Skipping the exact-result path when inputs are known normal: rejected, because the exact path can
   keep a denormal or overflowed result, so it cannot be proven equal.
+* Two VU1 threads (`vu1par/`, study only): would a program run give the same result if it started
+  while the previous one was still running? `patch_study.py` (exe `ps2EntryRunner.vulkan-vu1par.exe`,
+  `PS2X_VU1_PAR_STUDY=1`) repeats every run on the interpreter from the previous run's starting
+  registers and/or with the previous run's memory writes undone. Over 200,000 runs in the bench
+  (field and a battle), 93% came out different. Nearly all of them differ through registers the
+  previous run left behind (vi3, vi10, vi11 and others; 92% of runs), only 4% through memory.
+  The GS packets differed in 45%. The main program (entry 0x1e8) follows itself in 84% of runs
+  and carries its state from one run to the next in registers, so the runs form one chain and
+  stay on one thread. (`study_main.cpp` does the same offline on a capture file, but the captures
+  hold sampled runs, not neighbouring ones; it builds with `vu1reg/build_variant.cmd`.)
+* Pending results kept in registers (`xform_regs.py`: each staging slot also in a local, written
+  through, commits blend from the local; `--prune` drops entry `case`s no dispatcher return can
+  reach; `xform_regs2.py`: only commits in the same node). Replays identical, but by process CPU
+  time (`cbench.py`, other jobs were running on the machine) the best of them was 1.02-1.05x,
+  within noise. Not built into the game; the `fmacIv`/`fmacLv`/`plainVv`/`blendV` helpers in
+  `vu1_aot_rt.h` are only used by these variants.
+* Repeating runs (`vu1memo/patch_memo.py`, study only, `PS2X_VU1_MEMO_STUDY=1`): the whole input of
+  every run (registers, all of VU1 memory, entry, TOP/ITOP, budget, code) hashed and looked up
+  in the previous two frames. In a 240 s bench (field and a battle, 2.7 million runs) 0.2% were
+  exact repeats, also when the registers are left out, so replaying saved results is no use.
 
 `tbench.py` times replay exes alternately (min and median over rounds), `vustat.py` summarises
 the `[vu1]` lines of a run log (us per run, worker busy), and `ab.ps1` runs the bench alternately
 with and without `PS2X_VU1_REG`. `run-vu1reg-test.cmd --vu1-old` uses the old programs.
+
+### Lighter sound CPU returns and import calls (iopret build, test)
+
+`run-iopret-test.cmd` is the vu1reg build with this folder's `iop_emulator.obj`
+(`iopret/patch_iopret.py` on smoothaudio's IOP sources, `iopret/build_iopret.cmd`). In the bench
+profile of the vu1reg build the game thread spends about 23% of its samples in the IOP (sound CPU)
+and 5% in the slow `step()` path, which the fast path hands every `jr ra` to. Three exact changes:
+
+* A `jr ra` whose delay slot is not `addiu zero, zero, n` can never be an import stub
+  (`IopImportRegistry::decode()` gives up on it at once), so the fast path now runs it itself
+  instead of going through `step()`. Import stubs still go there.
+* `step()` decodes import stubs with `decodeImport()`: the same search as `decode()` (back to the
+  nearest import table header, then forward over the stubs) on the raw RAM words, not one
+  `read32()` call per word.
+* `iequals()`, which `dispatchImportInner` uses about 11 times per import call to match library
+  names, lowers A-Z itself instead of calling the CRT's `std::tolower` per character. Same
+  answers: the program never changes the "C" locale, where `std::tolower` maps only A-Z.
+
+Check run (`PS2X_IOP_FAST_RET=2` and `PS2X_IOP_FAST_CHECK=1`, 240 s bench with a battle): 12.6
+million returns taken in the fast path, none an import; 10.5 million import decodes and 117
+million name compares equal to the old code; 587 million fast-path instructions equal to
+`executeInstruction`. About 60% of all `jr ra` are import stubs (the sound driver calling library
+functions), which is why the gain is small.
+
+Bench, 200 s profiled runs alternating with `PS2X_IOP_FAST_RET=0` (`iopret/ab.ps1`, shares of
+game-thread samples from `iopret/gtshare.py`): `step()` 5.2% and 5.3% off, 3.5% and 3.4% on; the
+IOP as a whole 19.1% and 19.8% off, 19.4% and 18.1% on, within the run-to-run noise. A small
+saving, about 1-2% of the game thread. Without the profiler (`gpubench/ab.ps1`, 2 rounds,
+`gpubench/battlestat.py`): field 59.9/51.7 vblank/s off against 58.9/58.8 on, battle 56.8/39.2
+against 57.5/52.0. Each bench run meets a different random encounter, so battles alone cannot show
+a change this small; nothing got slower. `--ret-old` = old behaviour, `--ret-check` = the check
+run. (One more profiled `off` run got stuck at the title because the scripted button presses
+missed a screen; its rerun played normally.)
+
+Also measured (`gpubench/`, nothing changed):
+
+* The profiler slows the game: profiled bench battles ran at 36-40 vblank/s with the GS thread
+  waiting 2.4-3.0 ms per GPU sprite submission; the same build unprofiled at 39-57 vblank/s and
+  0.6 ms (1.4 ms in one run). Profiles are good for where the time goes, not for frame rates.
+* `gpubench.cpp` times the game's own GPU sprite code (`batched/gpu_replay.cpp`) on synthetic
+  sprites: 0.13-0.26 ms per submission fixed, 0.19-0.27 ms for a 512x448 sprite on an idle
+  machine, about 0.3-0.4 and 0.4-0.6 ms while a bench run is going.
+* All sprites on the CPU helpers (`PS2X_GS_GPU_MIN_PIXELS=1000000`) is clearly worse: the GS
+  front thread goes to 82-85% busy, field 53.0/49.7 and battle 39.4/41.4 vblank/s. The default
+  (sprites of 65536 pixels and more on the GPU) stays.
+
+### Sound driver loops skip idle voices (iopvoice build, test)
+
+`run-iopvoice-test.cmd` is the iopret build with this folder's `iop_emulator.obj`
+(`iopvoice/patch_voice.py` on iopret's IOP sources, `iopvoice/build_iopvoice.cmd`). It extends the
+iopscan idea to eight more loops in the sound driver (SDRV_IOP.IRX at 0x80400). A debug count of IOP
+instructions by address (`iophist/`) showed them as the next largest items. Each loop tests one
+voice, slot or channel per pass, and most are idle:
+
+* Battle: six loops over the 24 voices of a core (0x81880, 0x818f8, 0x81970, 0x819b8: 7
+  instructions per idle voice; 0x81a00, 0x81a94: 13, they also read one byte per voice). About 15%
+  of the IOP's instructions in a bench battle.
+* Field: 0x8a624 over 48 slots of 20 bytes (10 instructions per idle slot) and 0x8a9b8 over 16
+  channels (13 per idle channel). About 20% of the field's IOP instructions.
+
+The fast path checks each loop word by word, then runs the idle passes itself. The registers end
+exactly as those passes would leave them, and every skipped instruction is still counted in the
+IOP instruction and cycle totals, so IOP timing does not change. A skip stops before a busy entry,
+at the loop exit, before a read outside IOP RAM, and within the fast path's budget, which already
+ends before any due event. Nothing is skipped while a branch or load delay is pending. Loop
+0x8a9b8 is only skipped while its extra-mask flag (s4) is clear; when it is set, each channel tests
+three more masks and runs normally.
+
+Check mode (`PS2X_IOP_VOICE_SKIP=2`, `--voice-check`) predicts every skip and compares all 32
+registers, the pc and the instruction count when the real loop gets there. Two 240 s bench runs
+with a battle: 458,752 predictions for the six battle loops, then 1,114,112 with all eight, 0
+mismatches. About 0.1% are not compared because a DMA interrupt or callback ran in between.
+
+Bench, 200 s unprofiled runs alternating with `PS2X_IOP_VOICE_SKIP=0` (`iopvoice/ab.ps1`, 2 rounds):
+
+* 12.5-12.9% of all IOP instructions skipped: about 14% in the field and 12.3% in the battle.
+* Field: 60.0 vblank/s in all four runs, capped either way.
+* Battle: 56.7 and 56.6 vblank/s off, 57.1 and 45.3 on. The 45.3 run met a heavier encounter
+  (more GPU sprite submissions), so this is the usual run-to-run noise.
+
+Profiled runs (`iopvoice/abprof.ps1`) put the fast path at 9.2% and 13.7% of game-thread samples
+on, against 13.8% and 13.2% off. That is also within the noise. A small exact saving, likely 1-2%
+of the game thread. `--voice-old` = every pass runs.
+
+### Faster IOP interpreter loop (iopfast2 build, test)
+
+`run-iopfast2-test.cmd` is the iopvoice build with this folder's `iop_emulator.obj`
+(`iopfast2/patch_fast2.py` and `iopfast2/iop_run2.h` on iopvoice's IOP sources,
+`iopfast2/build_iopfast2.cmd`). Even with warm caches the IOP fast path costs 15-17 ns per
+instruction, in an offline timing of the sound driver's idle voice loop (`iopwarm/`). So the
+interpreter loop itself is slow, not only the cache misses between IOP slices.
+
+The old batch loop calls `iopfast::exec` once per instruction. `exec` reads and writes the CPU's
+pc, branch-delay and load-delay state in the CPU struct each time. Around it, the loop tests the
+pending-interrupt condition and the iopscan/iopvoice hook pages before every instruction.
+`iopfast2::runPlain` does the same instruction work with that state in locals for the whole batch.
+It stops at the ten loop tops where the scan and voice skips act, using one bit per RAM word, and
+hands them to the same skip functions. The interrupt test moves to the batch start. That is exact:
+the IOP interrupt status is only ever cleared (by IO register writes, which go to `step()`), its mask
+and enable change only in intrman imports (also `step()`), and the loop never writes COP0.
+
+Checks:
+
+* Offline (`iopwarm/make_bench.py`): 40,000 random programs and CPU states, half of them built only
+  from fast-path instructions. 2.7 million instructions, 879 hook stops: 0 differences in registers,
+  delay state, stop reason, RAM or ownership bytes.
+* In game (`PS2X_IOP_FAST2=2`, `--fast2-check`, 240 s bench with a battle): each batch runs in the new
+  loop with an undo log of stored words, is rewound, then runs in the old loop, and the two are
+  compared. 53 million batches, 539 million instructions, 0 mismatches. The old loop's result is
+  kept in this mode.
+
+Speed: the timing mode (`PS2X_IOP_FAST2=3`, `--fast2-time`) alternates the two loops every 65,536
+batches in one run and counts TSC ticks per IOP instruction for each. Both see the same scenes and
+machine load. 240 s bench: new 55-56 ticks against old 78-79 throughout, field and battle, 1.40x.
+Offline on the voice loop it is 1.4-1.6x. Batches are short in game (about 10 instructions: each
+import call and hook ends one). With the fast path at about 15% of the busy game thread in bench
+profiles, this saves roughly 4% of the game thread. A plain 240 s bench with only the new loop
+played normally through a battle: field 59.9, battle 59.5 vblank/s. That is the best battle figure
+of tonight's runs, but each run meets a different encounter, so it is not proof on its own.
+`--fast2-old` = the old loop.
+
+### Lighter sound mixing: released voices step in one go (spu2silent build, test)
+
+`run-spu2silent-test.cmd` is the iopfast2 build with this folder's `iop_emulator.obj` and
+`iop_memory.obj` (`spu2silent/patch_silent.py` on iopfast2's IOP sources,
+`spu2silent/build_spu2silent.cmd`). Both objects include `iop_spu2.h` and the linker keeps one copy
+of its inline functions (the linked `Spu2::render` came from `iop_memory.obj`). So both are rebuilt
+from the patched tree, as the smoothaudio build did. Only member functions are added, so the class
+layout does not change.
+
+After its envelope runs out, a voice keeps stepping through sound RAM, so the sound driver still
+sees its loop-end flags (ENDX) and can free it. `stepSilent` did this one sample position at a
+time, storing and reloading the position on every step. In bench profiles that loop was about half
+of `Spu2::render`'s time, and the bench averages about 33 such voices on every 48 kHz sample. The
+new `stepSilent` works out how many positions the voice moves and jumps straight to each 28-sample
+block boundary. It visits the same blocks in the same order, with the same flag reads, loop-start
+and ENDX updates and address changes.
+
+Check mode (`PS2X_SPU2_SILENT=2`, `--silent-check`, 240 s bench with a battle): every call runs both
+ways on copies and compares the voice and ENDX. 386 million steps, 0 mismatches. Timing mode
+(`PS2X_SPU2_SILENT=3`, `--silent-time`) alternates old and new every 4096 render calls in one run:
+
+* Field: 1,900-2,000 against 2,800-2,900 TSC ticks per rendered frame, 1.45-1.48x.
+* Whole run including the battle, where more voices really sound: 3,631 against 4,284, 1.18x.
+
+That saves about 650-900 ticks per frame, roughly 1% of the game thread. `--silent-old` = the old
+stepping.
+
+The first version read its mode switch from a function-local static on every step. MSVC guards such
+a static with a thread-safe check (a TLS read) on each call, and at about 1.6 million calls a second
+that cost 1.2% of the game thread in a profile. The switch is now a static data member read once at
+start-up, and iopfast2 keeps its switch in a member the same way. After that rebuild, one check run
+with both check modes on: 352 million silent steps and 585 million IOP instructions compared, 0
+mismatches.
+
+### One lookup per guest call (onelookup build, test)
+
+`run-onelookup-test.cmd` is the spu2silent build with this folder's `PS2_RUNTIME_FUSION.obj`
+(`onelookup/patch_onelookup.py` on steady's `ps2_runtime_fusion.cpp`, compiled with steady's compile
+line by `onelookup/build_onelookup.cmd`). That object is not built with /GL, so recompiling it does
+not lose profile-guided optimisation.
+
+`dispatchGuestBranch` used to check every call target with `hasFunction()` (the generated function
+table, then the loaded overlay banks) and then fetch it with `lookupFunction()`, which records the pc
+in the dispatch history and repeats both lookups. A call now looks the target up once. If the
+function is there, the call records the pc and calls it: the same function and the same history
+entry as before. Jumps and the missing-function path are unchanged.
+
+Check mode (`PS2X_DISPATCH_ONE_LOOKUP=2`, `--lookup-check`, 240 s bench with a battle): both lookups
+on every call, compared. 117 million calls (about 500,000 a second), 0 mismatches.
+
+Profiled pair, 200 s each: off, `hasFunction` 1.7% + `lookupFunction` 1.5% + `dispatchGuestBranch`
+4.2% of game-thread samples; on, `dispatchGuestBranch` 5.9% (the single lookup is now inside it) and
+the other two gone. That is about 1.5% of the game thread. Two unprofiled rounds alternating off and
+on: battle 35.5/34.1 vblank/s off, 36.1/34.4 on. All four runs were slow because other jobs were
+loading the machine (GPU sprite waits 2.1-3.6 ms instead of the usual 0.6-0.8 ms), and the field
+slowdowns appeared with the change both off and on. `--lookup-old` = the double lookup.
 
 ## Off switches
 
@@ -1337,6 +1539,11 @@ with and without `PS2X_VU1_REG`. `run-vu1reg-test.cmd --vu1-old` uses the old pr
 | `PS2X_AUDIO_SMOOTH` | Music tempo follows every swing of the game speed again (smooth build) |
 | `PS2X_FLIP_QUEUE` | The window shows only the newest vblank snapshot again, so frames can be lost (steady build) |
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
+| `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
+| `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_DISPATCH_ONE_LOOKUP` | Guest calls check their target with `hasFunction()` and fetch it again with `lookupFunction()` (onelookup build; `2` = check mode) |
+| `PS2X_SPU2_SILENT` | Released SPU2 voices step one sample position at a time (spu2silent build; `2` = check mode, `3` = alternate and time) |
+| `PS2X_IOP_FAST2` | IOP fast path batches in the old per-instruction loop (iopfast2 build; `2` = check mode, `3` = alternate and time) |
 | `PS2X_SHC_IDLE_SKIP` | Vblank-wait idle skip off (fast build) |
 | `PS2X_EE_TIMER_BATCH` | EE timers updated at every checkpoint again (fast build) |
 | `PS2X_SHC_IDLE_SKIP2` | Flip-wait idle skip at 0x40A2D0 off (idle2 build) |
