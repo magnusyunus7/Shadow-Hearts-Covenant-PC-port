@@ -65,7 +65,10 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-iopcalls-test.cmd` (gifdirect plus cached IOP library lookups and the instruction ending
+* `launchers/`: `run-vifimg-test.cmd` (vu1reset plus texture-upload pieces wrapped in one reused buffer),
+  `run-vu1reset-test.cmd` (iopcalls plus VU1 runs that clear the interpreter timing arrays
+  only after interpreted work),
+  `run-iopcalls-test.cmd` (gifdirect plus cached IOP library lookups and the instruction ending
   an IOP fast batch run at once),
   `run-gifdirect-test.cmd` (fiopoll plus VU1 and VIF1 GS packets passed on without a copy),
   `run-fiopoll-test.cmd` (schedlite plus the game's file module polling for commands every 1 ms),
@@ -1836,6 +1839,60 @@ with a battle, at the bench's 60 fps cap: game-thread busy in the field 57.7 and
 44.3 and 48.4% (iopcalls), in battle 87.5 and 82.1% against 71.0 and 78.7%; VU1 worker busy in the field
 52.0 and 55.6% against 43.7 and 48.0%, in battle 62.6 and 60.7% against 55.8 and 52.4%.
 
+### VU1 runs clear the timing arrays only when needed (vu1reset build, test)
+
+`run-vu1reset-test.cmd` is the iopcalls build with this folder's `vu_core.obj` (`vu1reset/patch_vu1reset.py`
+on kickbulk's `vu_core.cpp`, same compile line, built by `vu1reset/build_vu1reset.cmd`). Every VU1 run
+(`VU1Interpreter::execute`, about 19,000 a second) started with `resetScheduler()`, which cleared the
+interpreter's timing model: the flag, store and VF/VI/ACC write pipelines and the ready and latest-write
+cycle of every register lane, about 4 KB. Those arrays are written only inside `run()`, by interpreted
+instructions and by the hand-over from a translated program to the interpreter. A translated program
+that runs to its end (every run in the bench) writes none of them, so after a full clear they stay clear.
+The VU1 interpreter is now marked clear by a full clear; the mark is dropped at the start of every
+`run()` and set again only when that run was a translated program that ran to its end. A marked
+interpreter skips the array clear; the commit gate, the divider and EFU entries and the XGKICK state are
+reset as before. VU0 always clears (it runs on another thread).
+
+Check mode (`PS2X_VU1_LAZY_RESET=2`): every skipped clear compares the arrays byte for byte with the copy
+taken at the last full clear, and every 64th fresh VU1 run goes through the interpreter instead of its
+translated program, so clears after interpreted work are exercised too. Two 240 s bench runs with a
+battle (without and with the forced interpreter runs): 3.7 million skipped clears each, 0 arrays found
+changed. `--vu1-reset-old` (`PS2X_VU1_LAZY_RESET=0`) clears every run again.
+
+Two profiled pairs (`vu1reset/abprof.ps1`): `resetScheduler` goes from 2.0 and 2.3% of VU1-worker samples
+to 0.6 and 0.6%. All 23 Fusion replays give the same results as the schedlite build (434 per-frame RAM
+hashes), and a 400 s plain bench runs the whole pad script, reaches a battle and has no errors and no
+audio underruns.
+
+### Texture uploads without a new buffer per piece (vifimg build, test)
+
+`run-vifimg-test.cmd` is the vu1reset build with this folder's `ps2_vif1_interpreter.obj`
+(`vifimg/patch_vifimg.py` on vifbulk's source, vifbulk's compile line, built by `vifimg/build_vifimg.cmd`).
+When a texture upload (a GIF IMAGE transfer started by a VIF1 DIRECT) goes on in the next DIRECT,
+`processVIF1Data` wraps the continuing qwords in a new IMAGE tag. It made a new `std::vector` of
+16 + payload bytes, zero-filled it, wrote the tag, copied the payload, submitted it and freed it. The
+packet is now built in one thread-local buffer that only grows: no allocation and no zero-fill. The tag
+qword is written whole, its upper 8 bytes zero as the zero-fill left them. The GIF arbiter copies or
+processes a packet before `submitGifPacket` returns, so the buffer is free again afterwards (a busy flag
+falls back to the old vector if the call ever re-enters).
+
+Check mode (`PS2X_VIF_IMAGE_BUF=2`): every packet is also built the old way and compared byte for byte.
+240 s bench with a battle: 491,520 packets compared, 0 differ. `--vif-image-old` (`PS2X_VIF_IMAGE_BUF=0`)
+builds a new vector each time again.
+
+Two profiled pairs (`vifimg/abprof.ps1`): copies, zero-fill and heap calls from `processVIF1Data` go from
+2.9 and 2.8% of VU1-worker samples to 2.1 and 2.0%.
+
+Whole chain (iopcalls to vifimg): all 23 Fusion replays with the vifimg build give the same results as
+the schedlite build (434 per-frame RAM hashes). A 1800 s plain bench runs the whole pad script, reaches a
+battle and stays in it for the rest of the run, with no errors and no audio underruns. In that idle
+battle the VU1 worker swings between about 55 and 100% busy for the whole run (as in the 900 s iopcalls
+run): that scene is VU1-bound, not slowing down over time. A 150 s run of the menu pad script
+(`bench\menu-pad.txt`: load, then Triangle) shows the menu at 54-57 fps. A 1800 s run of a fight script
+(the bench pad script, then 30 rounds of 60 Cross presses and some walking) fights a battle for about
+five minutes and goes on through the screens that follow, with frames every second, no errors and no
+audio underruns.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1858,6 +1915,8 @@ with a battle, at the bench's 60 fps cap: game-thread busy in the field 57.7 and
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_VIF_IMAGE_BUF` | Each texture-upload piece is built in a new zero-filled vector again (vifimg build; `2` = check mode) |
+| `PS2X_VU1_LAZY_RESET` | Every VU1 run clears the interpreter timing arrays again (vu1reset build; `2` = check mode) |
 | `PS2X_IOP_RESOLVE_CACHE` | IOP guest library lookups walk every export table again (iopcalls build; `2` = check mode) |
 | `PS2X_IOP_IOSTEP` | The instruction ending an IOP fast batch goes round `runCpu`'s loop first again (iopcalls build; `2` = check mode) |
 | `PS2X_IOP_FIO_POLL_US` | The game's file module polls for commands every 100 us again (fiopoll build) |
