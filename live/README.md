@@ -65,7 +65,15 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-onelookup-test.cmd` (spu2silent plus one function lookup per guest call),
+* `launchers/`: `run-schedlite-test.cmd` (spu2batch plus lighter EE scheduler event passes),
+  `run-spu2batch-test.cmd` (spu2ref plus silent sound voices stepped once per mix call),
+  `run-spu2ref-test.cmd` (dmarun plus the SPU2 object found without a start-up check),
+  `run-dmarun-test.cmd` (libid plus chain DMA copies in contiguous runs),
+  `run-libid-test.cmd` (heaphint plus IOP import calls found by library id),
+  `run-heaphint-test.cmd` (inline plus a shorter guest malloc walk),
+  `run-inline-test.cmd` (hotstatic plus the game code's register helpers inlined),
+  `run-hotstatic-test.cmd` (onelookup plus hot-path settings read once and kept),
+  `run-onelookup-test.cmd` (spu2silent plus one function lookup per guest call),
   `run-spu2silent-test.cmd` (iopfast2 plus released sound voices stepping in one go),
   `run-iopfast2-test.cmd` (iopvoice plus a faster IOP interpreter loop),
   `run-iopvoice-test.cmd` (iopret plus sound driver loops skipping idle voices),
@@ -1519,6 +1527,220 @@ on: battle 35.5/34.1 vblank/s off, 36.1/34.4 on. All four runs were slow because
 loading the machine (GPU sprite waits 2.1-3.6 ms instead of the usual 0.6-0.8 ms), and the field
 slowdowns appeared with the change both off and on. `--lookup-old` = the double lookup.
 
+### Hot-path settings read once (hotstatic build, test)
+
+`run-hotstatic-test.cmd` is the onelookup build with this folder's `PS2_RUNTIME_FUSION.obj` and
+`iop_emulator.obj` (`hotstatic/patch_hot.py` on onelookup's runtime source and spu2silent's IOP
+sources, built by `hotstatic/build_hotstatic.cmd`; `iop_spu2.h` is unchanged, so `iop_memory.obj`
+stays spu2silent's).
+
+MSVC guards every function-local `static const x = f();` with a thread-safe start-up check (a
+thread-local read and a compare) each time the line runs, and a function that only returns such a
+static is often not inlined. Several sat on per-call paths:
+
+* the guest-call dispatcher: zone log, battle-exit capture, replay, Graveyard return fix and the live
+  probe's file path (inside `live_probe::tick`), on every call;
+* `eeCheckpointDue`, on every backward branch in the game code;
+* the IOP: `runEeCycles` (two settings, every EE checkpoint), `runCycles`, the scan and voice loop
+  skips (every hook hit) and the import-name compare.
+
+Each now goes through `hotCache<Read>()`: the first call runs the old function (the same environment
+variable, read at the same moment) and keeps its value in a plain global, and later calls read the
+global. The dispatcher also skips `live_probe::tick()` when tick would return at once (no probe file,
+or the same frame and not the 4096th call); otherwise tick runs as before, so the probe works
+unchanged. Nothing changes these variables at run time (the only runtime `_putenv` is the GS queue
+setting).
+
+`PS2X_HOT_STATICS=0` (`--hot-old`): nothing is kept, every call runs the old function. That path adds
+a call layer and is slower than the onelookup build, so use it to check behaviour and compare speed
+against `run-onelookup-test.cmd`.
+
+Profiled pair, 200 s each, battle reached in both: on, the read functions are gone from the profile
+(`dispatchGuestBranch` 6.3%, `runCycles` 1.5%, `runEeCycles` 1.3%, `iequals` 1.1%,
+`eeCheckpointDue` 0.3% of game-thread samples). The same functions plus the readers were about 12% in
+the onelookup profile and 10.5% here: about 1.5% of the game thread.
+
+### Game code's register helpers inlined (inline build, test)
+
+`run-inline-test.cmd` is the hotstatic build with 847 of the 877 stock game-code unity objects
+recompiled with `inline/inline.h` force-included after the precompiled header and `nolog.h`
+(`inline/gen.py` writes the compile line from claude-nolog's: same flags, `/MP4`; `compile.cmd`,
+then `resume.py` + `compile-rest.cmd`; `build_inline.cmd` links). The 52 patched units stay as linked.
+
+In the very large generated functions MSVC stops inlining the small helpers of
+`ps2_runtime_macros.h`, so every `SET_GPR_*` and 64-bit `GPR_*` read paid a call and passed `__m128i`
+values through memory (`Ps2SetGprLow64` 2.0%, `Ps2ExtractEpi64` 0.7%, `Ps2ExtractEpi32` 0.3% of the
+game thread). `inline.h` defines `__forceinline` copies with the same bodies and points those three
+names at them; the register number and lane are constants at every call site, so each folds to a
+move or two. The helpers are `static`, one copy per unit, so units compiled with and without the
+header link together unchanged.
+
+Not done: the memory helpers (`Ps2FastRead/Write*`). Forcing them inline ran the compiler out of heap
+(C1002) on this 7.4 GB machine, and their samples were mostly the memory access itself. The 30
+largest units (claude-nolog object over 1 MB, the overlay banks with the biggest functions) needed
+over 3 GB of compiler heap each even with the register helpers only, so they keep claude-nolog's
+object (`resume.py`, `nolog-units.txt`).
+
+Checks: `inline_test.cpp` (`build_test.cmd`) compares every copy with the original on 4 million
+random inputs: 0 mismatches. `replay.ps1` replays every saved Fusion capture
+(`PS2X_SHC_FUSION_REPLAY`) with the heaphint build (inlined units) and with `build_hhnolog.cmd`'s test
+build (the same build with claude-nolog's units); the heaphint runtime prints a hash of all guest RAM
+every replay frame. All 23 captures give identical output: 434 frames with identical RAM in 7
+resolving replays. This is compiled in: `run-hotstatic-test.cmd` is the same build without it.
+
+### Shorter guest malloc walk (heaphint build, test)
+
+`run-heaphint-test.cmd` is the inline build with this folder's `PS2_RUNTIME_FUSION.obj`
+(`heaphint/patch_hint.py` on hotstatic's runtime source, built by `heaphint/build_heaphint.cmd`).
+
+The game's `malloc` (`allocateGuestBlockLocked`) walked the address-sorted block list from block 0
+and took the first free block the request fits in; most of the front of the list is allocated. A
+hint now records an index below which no block is free, and the walk starts there, so it meets the
+same free blocks in the same order and picks the same block. The hint is reset to 0 whenever the
+list is rebuilt or realloc's shrink path changes it, moves to the first free block the walk met
+after a malloc, and to the merged block's index after a free. It is held under the heap mutex, like
+the list.
+
+Check mode (`PS2X_GUEST_HEAP_HINT=2`, `--hint-check`): every malloc first verifies that no block
+below the hint is free. 240 s bench with a battle: 65,536 mallocs, 0 mismatches; late in the run a
+malloc skipped about 4,000 allocated blocks and still walked about 9,900. `--hint-old` = walk from
+block 0. The same build also prints the replay RAM hash used by the inline check above.
+
+### Sound CPU imports found by library id (libid build, test)
+
+`run-libid-test.cmd` is the heaphint build with this folder's `iop_emulator.obj`
+(`libid/patch_libid.py` on hotstatic's IOP sources, built by `libid/build_libid.cmd`).
+
+An IOP import call tried its handlers in a fixed order, testing `iequals(call.library, "sysmem")`,
+then `"cdvdman"`, and so on through 19 library names (22 tests). The name is now classified once
+per call (ASCII lower case, then a switch on the length and a compare), and each test compares the
+id. The names are distinct, so a test is true exactly when the name compare was: the same handler
+in the same order.
+
+Check mode (`PS2X_IOP_LIB_ID=2`, `--libid-check`): both, compared at every test. 240 s bench with a
+battle: 146.8 million tests, 0 mismatches. `--libid-old` = the name compares.
+
+### Chain DMA copies in contiguous runs (dmarun build, test)
+
+`run-dmarun-test.cmd` is the libid build with this folder's `PS2_MEMORY.obj`
+(`dmarun/patch_dmarun.py` on steady's `PS2_MEMORY.cpp`, built by `dmarun/build_dmarun.cmd` with
+steady's compile line).
+
+A chain DMA (VIF1/GIF) built the bytes it sends by appending, per tag, the tag's upper 8 bytes (VIF
+chains with TTE) and the tag's payload, each with its own vector insert, so one library copy call per
+small piece. The payload usually starts right after its tag. The appends now collect a run: a piece
+that starts where the run ends extends it, anything else copies the run and starts a new one. The run
+is copied right after the tag walk, before anything reads the buffer. Same bytes in the same order.
+The per-tag zero-matrix diagnostic switch (a function-local static) now uses the chain's
+`lateFillDiag`, the same setting.
+
+Check mode (`PS2X_DMA_RUN=2`, `--dmarun-check`): the buffer is also built piece by piece and compared.
+240 s bench with a battle: 32,768 chains, 0 mismatches; 51.0 million pieces copied in 42.2 million
+calls (7.3 GB). `--dmarun-old` = one copy per piece.
+
+Profiled pair, 200 s each, battle reached in both (`dmarun/abprof.ps1`: the dmarun build with the
+heap hint, library id and DMA runs all on, then all three off; the inlined game code is in both), with
+hotstatic's profile for the inlining. Shares of game-thread samples:
+
+* inline: `Ps2SetGprLow64` 1.9% (hotstatic) -> 0.2% (only the 30 units left out still call it),
+  `Ps2ExtractEpi64` 0.8% -> 0.0%, `Ps2ExtractEpi32` 0.3% -> 0.1%. Part of that time moves into the
+  callers as the inlined moves.
+* heaphint: guest `malloc` 1.6% -> 0.7% (`allocateGuestBlockLocked` itself 0.9% -> 0.1%).
+* libid: `dispatchImportInner` with its callees 3.9% -> 2.7% (`iequals` 1.0% gone, `classifyLib` 0.3%).
+* dmarun: small. The vector inserts 3.7% -> 3.6% with their own share 0.7% -> 0.4%; the copying
+  itself (`VCRUNTIME140`'s memcpy, about 4.5%) is the same bytes either way.
+
+Mean guest vblanks per second over each whole profiled run: 58.4 on, 57.8 off (noisy; profiled
+runs).
+
+### SPU2 found without a start-up check (spu2ref build, test)
+
+`run-spu2ref-test.cmd` is the dmarun build with this folder's `iop_emulator.obj` and `iop_memory.obj`
+(`spu2ref/patch_spu2ref.py` on libid's IOP sources, built by `spu2ref/build_spu2ref.cmd`; both objects
+include `iop_spu2.h`, so both are rebuilt).
+
+`spu2()` returned a function-local `static Spu2 instance;`. `Spu2` has a constructor, so every call
+passed MSVC's thread-safe start-up check, and `spu2()` runs on every SPU2 register access by the sound
+CPU and every EE checkpoint. The first call still builds the object through that static and then keeps
+its address in an atomic pointer; later calls load the pointer. Same object.
+
+Also: libid's library-id test kept its check-mode branch and was not inlined into the 22 tests of an
+import call. The default mode now compares the id inline; modes 0 and 2 run the old body.
+
+`PS2X_SPU2_REF=0` (`--spu2ref-old`): every call goes through the static (with one more call layer, so
+compare speed against `run-dmarun-test.cmd`).
+
+Profiled pair, 200 s each, battle reached in both (`spu2ref/abprof.ps1`): off, the static path
+(`spu2Slow`) is 1.5% of game-thread samples; on, it is gone and `runEeCycles`, which now holds the
+pointer load, goes from 1.2% to 1.7%: about 1% saved. `dispatchImportInner` and `libIs` were 1.2%
+together in the dmarun profile and are 0.7% here.
+
+### Silent sound voices step once per mix call (spu2batch build, test)
+
+`run-spu2batch-test.cmd` is the spu2ref build with this folder's `iop_emulator.obj` and
+`iop_memory.obj` (`spu2batch/patch_batch.py` on spu2ref's IOP sources, built by
+`spu2batch/build_spu2batch.cmd`; only `iop_spu2.h` changes, and both objects include it).
+
+The SPU2 mixer renders about 2.4 output samples per call and, for every sample, walks the voices: a
+Silent voice (envelope at 0, still walking its sample blocks for the loop and end flags) is stepped by
+one sample (spu2silent's `stepSilentFast`), the others are mixed. In the bench nearly every voice has
+been started and most of them sit Silent, so those per-sample steps were much of the mixer's time.
+
+A Silent voice stays Silent for the whole call (only a key-on, a register write between calls, changes
+that), and its step touches only its own position, loop address and ENDX bit; nothing in the call reads
+them and SPU2 RAM is not written during a mix. Stepping it by n samples at once ends in the same state
+as n single steps (the counter takes all n steps, then the same block walk). So each call now first
+steps the voices that are Silent at its start by all its samples, and the per-sample loop walks only
+the voices sounding at the start (lowest first, as before). A voice that goes Silent during the call
+is stepped per sample from then on, as before. Only with spu2silent's default (`PS2X_SPU2_SILENT=1`).
+
+Check mode (`PS2X_SPU2_BATCH=2`, `--batch-check`): each batched step is also done sample by sample on
+a copy and compared. 240 s bench with a battle: 163.6 million batched steps, 0 mismatches.
+`--batch-old` = one step per sample.
+
+Profiled pair, 200 s each, battle reached in both (`spu2batch/abprof.ps1`): the mixer with everything
+it calls goes from 8.9% (off) to 6.9% (on) of game-thread samples; `stepSilentFast` (1.5%) is replaced
+by `batchSilent` (1.1%) and `render` itself drops from 4.7% to 3.1%.
+
+Tried first and dropped (not here): a mask of started voices for the mixer (`claude-spu2live`), with
+0 mismatches but no gain, because the Off voices it skipped were few; the cost was the Silent ones.
+
+### Lighter EE scheduler event passes (schedlite build, test)
+
+`run-schedlite-test.cmd` is the spu2batch build with this folder's `EeScheduler.obj`
+(`schedlite/patch_schedlite.py` on steady's `EeScheduler.cpp`, compiled with steady's scheduler
+compile line by `schedlite/build_schedlite.cmd`).
+
+The scheduler's event pass (`processPendingEvents`) runs whenever a checkpoint finds work: an EE timer
+interrupt, a due deadline (vblank start and end, the game's alarms) or a posted event; in the bench
+about 200,000 times a second. Each pass took the event lock and built a `std::deque` (which allocates a
+small container proxy) to swap the posted events out. `processDueDeadlines` took the lock, read the
+host clock and scanned the deadline list even when nothing was due, and moved due deadlines into a new
+`std::vector` (a heap allocation).
+
+* `processDueDeadlines` returns at once when `m_nextDeadlineCycle` is set and still ahead of the EE
+  cycle. That value is never above the earliest deadline: every addition goes through
+  `scheduleEvent` (which recomputes it under the lock), and removals can only raise the earliest
+  deadline, so no deadline can be due.
+* Due deadlines (usually one or two) go into an 8-entry array on the stack (a vector when more are
+  due). Same entries, same sort, same processing.
+* `postEvent` counts posted events under the lock, and the pass skips the lock, the deque and the swap
+  when nothing was posted since its last swap. A post racing with that check is taken by the next
+  pass, as if it had come just after the swap.
+
+Check mode (`PS2X_SCHED_LITE=2`, `--sched-check`): every skip is verified under the lock (no deadline
+due, no event queued). 240 s bench with a battle: 49.3 million skips, 0 mismatches. `--sched-old` =
+the old paths.
+
+Profiled pair, 200 s each, battle reached in both (`schedlite/abprof.ps1`): `processPendingEvents`
+with everything it calls goes from 5.1% (off) to 3.6% (on) of game-thread samples. Most of the rest is
+real work on due events.
+
+Whole chain (heaphint to schedlite): `inline/replay.ps1` replays every saved Fusion capture with the
+schedlite build and the heaphint build. All 23 give the same results, including the 434 per-frame RAM
+hashes of the 7 replays that run to the end. A 400 s plain bench (no check modes) reaches a battle
+with no errors and no audio underruns: field 60 fps, battle mostly 57-60.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1541,6 +1763,13 @@ slowdowns appeared with the change both off and on. `--lookup-old` = the double 
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_SCHED_LITE` | EE scheduler event passes take the lock, clock and deque every time again (schedlite build; `2` = check mode) |
+| `PS2X_SPU2_BATCH` | Silent SPU2 voices step once per output sample again (spu2batch build; `2` = check mode) |
+| `PS2X_SPU2_REF` | `spu2()` goes through its function-local static on every call again (spu2ref build) |
+| `PS2X_GUEST_HEAP_HINT` | Guest malloc walks from block 0 again (heaphint build; `2` = check mode) |
+| `PS2X_IOP_LIB_ID` | IOP import calls compare the library name with up to 22 names again (libid build; `2` = check mode) |
+| `PS2X_DMA_RUN` | Chain DMA copies each tag and payload piece with its own call again (dmarun build; `2` = check mode) |
+| `PS2X_HOT_STATICS` | Hot-path settings (dispatcher, checkpoints, IOP steps) read through their function-local statics on every call (hotstatic build) |
 | `PS2X_DISPATCH_ONE_LOOKUP` | Guest calls check their target with `hasFunction()` and fetch it again with `lookupFunction()` (onelookup build; `2` = check mode) |
 | `PS2X_SPU2_SILENT` | Released SPU2 voices step one sample position at a time (spu2silent build; `2` = check mode, `3` = alternate and time) |
 | `PS2X_IOP_FAST2` | IOP fast path batches in the old per-instruction loop (iopfast2 build; `2` = check mode, `3` = alternate and time) |
