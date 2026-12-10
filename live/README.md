@@ -65,7 +65,11 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-schedlite-test.cmd` (spu2batch plus lighter EE scheduler event passes),
+* `launchers/`: `run-iopcalls-test.cmd` (gifdirect plus cached IOP library lookups and the instruction ending
+  an IOP fast batch run at once),
+  `run-gifdirect-test.cmd` (fiopoll plus VU1 and VIF1 GS packets passed on without a copy),
+  `run-fiopoll-test.cmd` (schedlite plus the game's file module polling for commands every 1 ms),
+  `run-schedlite-test.cmd` (spu2batch plus lighter EE scheduler event passes),
   `run-spu2batch-test.cmd` (spu2ref plus silent sound voices stepped once per mix call),
   `run-spu2ref-test.cmd` (dmarun plus the SPU2 object found without a start-up check),
   `run-dmarun-test.cmd` (libid plus chain DMA copies in contiguous runs),
@@ -1741,6 +1745,97 @@ schedlite build and the heaphint build. All 23 give the same results, including 
 hashes of the 7 replays that run to the end. A 400 s plain bench (no check modes) reaches a battle
 with no errors and no audio underruns: field 60 fps, battle mostly 57-60.
 
+### Lighter file-module poll (fiopoll build, test)
+
+`run-fiopoll-test.cmd` is the schedlite build with this folder's `iop_emulator.obj`
+(`fiopoll/patch_fiopoll.py` on spu2batch's IOP sources, built by `fiopoll/build_fiopoll.cmd`).
+
+The game's file I/O module on the IOP (FIOIRX, "File I/O Library Ver 2.06") has a thread that waits for
+commands from its RPC handlers by polling: it sets a 100 us alarm (`USec2SysClock`, `SetAlarm`), sleeps,
+is woken by the alarm handler (`iWakeupThread`) and reads its command word. A histogram of IOP program
+counters over about 100 s of the bench showed 1,045,327 wakes, of which 1,435 found a command (0.14%). Those
+wakes were about 23% of all IOP instructions in the field and 19% in battle, plus four import calls,
+an alarm and two thread switches each.
+
+The poll period is the immediate of `addiu v1, zero, 100` at IOP 0x46190, which the loop stores as its
+next delay. `PS2X_IOP_FIO_POLL_US` (default 1000) rewrites that immediate in IOP RAM once the module's
+code is found there (four words compared, looked for again every 65,536 steps so that a reloaded
+module is patched too). The module sets the delay to 0 itself while a command is being worked on, so
+reads still run back to back; only the pickup of a new command can wait up to 1 ms instead of 0.1 ms
+(about 14 commands a second in the bench). Its watchdog (a 10 ms alarm counter that fires after 15 s
+without a poll) is not affected.
+
+This is not exact: IOP timing changes. `--fio-old` (or `PS2X_IOP_FIO_POLL_US=0`) = the game's 100 us.
+
+Two profiled pairs, 200 s each, battle reached in all four (`fiopoll/abprof.ps1`): game-thread busy in
+the field 44.0 and 42.4% (on) against 48.2 and 48.6% (off), in battle 72.2 and 73.5% against 77.4 and
+76.3%. A 400 s plain bench reaches a battle, plays the opening FMV, and has no errors and no audio
+underruns.
+
+### GS packets without an extra copy (gifdirect build, test)
+
+`run-gifdirect-test.cmd` is the fiopoll build with this folder's `ps2_gif_arbiter.obj`
+(`gifdirect/patch_gifdirect.py` on gifpool's arbiter source, built by `gifdirect/build_gifdirect.cmd`).
+
+Every PATH1 (VU1 XGKICK) and PATH2 (VIF1 DIRECT/DIRECTHL) packet reaches the GIF arbiter through
+`PS2Memory::submitGifPacket` with `drainImmediately` set: `GifArbiter::submit` copied the packet into its
+queue and `drain()` ran straight afterwards, sorted the queue and handed each packet to the GS frontend,
+which copies it again into its own FIFO. When the queue was empty before such a packet, the drain only
+ever saw that one packet, so the first copy was made and dropped for nothing. Now `submit` hands the
+caller's bytes on directly in that case (16-byte aligned data only) and the drain that follows finds an
+empty queue. Same bytes, same order, same thread. PATH3 packets, which wait in the queue, are copied as
+before.
+
+Check mode (`PS2X_GIF_DIRECT=2`): every direct packet must be drained before the next submit on its
+thread. 240 s bench with a battle: 7.9 million packets passed on, 0 failures; about 8% arrive unaligned
+and are still copied. `--gif-copy` (or `PS2X_GIF_DIRECT=0`) = copy every packet.
+
+Two profiled pairs (`gifdirect/abprof.ps1`): the GIF arbiter (`submit` plus `drain` with what they call)
+goes from 5.9 and 5.9% of the VU1 worker's samples (off) to 3.8 and 3.4% (on). The worker is the limit
+in busy scenes, so that is about 2% more headroom there.
+
+### Lighter IOP calls (iopcalls build, test)
+
+`run-iopcalls-test.cmd` is the gifdirect build with this folder's `iop_imports.obj` and
+`iop_emulator.obj` (`iopcalls/patch_iopcalls.py` and `patch_iostep.py` on fiopoll's IOP sources, built by
+`iopcalls/build_iopcalls.cmd`). Two exact changes, each with its own switch:
+
+* Cached library lookups (`PS2X_IOP_RESOLVE_CACHE`). When an IOP module calls a function that another
+  module exports (the sound driver calling libsd, about 24,000 calls a second in battle),
+  `IopImportRegistry::resolve` walked every registered export table and compared names one character at
+  a time with `tolower`. The answer depends only on the name, the version and the registered tables, so
+  the last four answers are kept per thread and dropped as soon as any table is registered, released or
+  erased (a counter bumped by every change to the table list).
+* The instruction that ends a fast batch runs at once (`PS2X_IOP_IOSTEP`). When the IOP fast loop
+  stopped at an instruction it leaves to the interpreter (a sound register access, an import call, a
+  syscall), `runCpu` ran its servicing pass (nothing can be due there: the batch limit stops short of
+  every due DMA interrupt and guest callback), went round its loop, called the fast loop again, which
+  stopped after 0 instructions, and only then called `step()`. Now the fast batch calls `step()` itself
+  when it stopped that way inside its limit. Same `step()`, same state, same order; the empty servicing
+  pass's one side effect (a counter read by two check modes) is repeated, and a `step()` that stops the
+  CPU still ends `runCpu`'s loop.
+
+Check modes (`=2` each): every cached answer compared with the walk; at every early `step()`, nothing
+due and the fast loop stopping at that instruction again. 240 s bench with a battle: 4.2 million cached
+lookups, 0 mismatches; 16.8 million early steps, 0 failed checks. `--resolve-walk` and `--iostep-old`
+turn them off.
+
+Two profiled pairs (`iopcalls/abprof.ps1`): `resolve` with what it calls goes from 0.7% of game-thread
+samples to 0.2%, `step()` from 3.9 and 3.6% to 3.2 and 3.4%, and the IOP as a whole (`runEeCycles`)
+from 28.6 and 26.4% to 26.2 and 25.9%.
+
+Whole chain (schedlite to iopcalls): `inline/replay.ps1` replays every saved Fusion capture with the
+iopcalls build and the schedlite build. All 23 give the same results, including the 434 per-frame RAM
+hashes, with the game's 100 us file poll and with the 1 ms one (the replays do not load the file
+module, so fiopoll itself is covered by the bench runs above).
+A 900 s plain bench of the iopcalls build runs the whole pad script, reaches a battle and has no errors
+and no audio underruns.
+
+Against the darkbat build (`run-darkbat-test.cmd`, the last one played), two profiled runs each, 200 s
+with a battle, at the bench's 60 fps cap: game-thread busy in the field 57.7 and 63.0% (darkbat) against
+44.3 and 48.4% (iopcalls), in battle 87.5 and 82.1% against 71.0 and 78.7%; VU1 worker busy in the field
+52.0 and 55.6% against 43.7 and 48.0%, in battle 62.6 and 60.7% against 55.8 and 52.4%.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1763,6 +1858,10 @@ with no errors and no audio underruns: field 60 fps, battle mostly 57-60.
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_IOP_RESOLVE_CACHE` | IOP guest library lookups walk every export table again (iopcalls build; `2` = check mode) |
+| `PS2X_IOP_IOSTEP` | The instruction ending an IOP fast batch goes round `runCpu`'s loop first again (iopcalls build; `2` = check mode) |
+| `PS2X_IOP_FIO_POLL_US` | The game's file module polls for commands every 100 us again (fiopoll build) |
+| `PS2X_GIF_DIRECT` | Every GS packet is copied into the GIF arbiter's queue again (gifdirect build; `2` = check mode) |
 | `PS2X_SCHED_LITE` | EE scheduler event passes take the lock, clock and deque every time again (schedlite build; `2` = check mode) |
 | `PS2X_SPU2_BATCH` | Silent SPU2 voices step once per output sample again (spu2batch build; `2` = check mode) |
 | `PS2X_SPU2_REF` | `spu2()` goes through its function-local static on every call again (spu2ref build) |
