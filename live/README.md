@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vifimg-test.cmd` (vu1reset plus texture-upload pieces wrapped in one reused buffer),
+* `launchers/`: `run-newprog-test.cmd` (playlog plus one more translated VU1 program, for a heavy area),
+  `run-playlog-test.cmd` (vifimg plus kept play logs, per-program VU1 times and F6 VU1 recording),
+  `run-vifimg-test.cmd` (vu1reset plus texture-upload pieces wrapped in one reused buffer),
   `run-vu1reset-test.cmd` (iopcalls plus VU1 runs that clear the interpreter timing arrays
   only after interpreted work),
   `run-iopcalls-test.cmd` (gifdirect plus cached IOP library lookups and the instruction ending
@@ -1892,6 +1894,39 @@ run): that scene is VU1-bound, not slowing down over time. A 150 s run of the me
 (the bench pad script, then 30 rounds of 60 Cross presses and some walking) fights a battle for about
 five minutes and goes on through the screens that follow, with frames every second, no errors and no
 audio underruns.
+
+### Play logging and F6 VU1 recording (playlog build, test)
+
+`run-playlog-test.cmd` is the vifimg build (same speed) with `playlog/patch_playlog.py` applied to
+vu1reset's `vu_core.cpp` (built by `playlog/build_playlog.cmd`). Before each launch the previous
+`C:\shc\research\run.log` is copied to `game\playlogs\run-<date-time>.log`. Every 10 s the run log lists
+the 8 VU1 programs that took the most time (`[vu1]   program #i entry=.. words=.. key=..: N ms, R runs,
+U us/run`; `PS2X_VU1_PROG_STATS=1`). F6 in the game window records 96 VU1 runs of the scene on screen
+into `game\vu1-captures\scene-<date-time>.bin` (VUC1 format, the replay tools' input); it can be pressed
+again for another scene, and only the recorded runs go through the interpreter. `--no-capture` and
+`--no-prog-stats` turn the two parts off. A 300 s bench with two timed recordings (test-only
+`PS2X_VU1_SAMPLE_AT_SECONDS`) gave two 96-record files that replay in the offline tools, 0 interpreted
+runs otherwise, no errors and no audio underruns.
+
+### One more translated VU1 program (newprog build, test)
+
+In one heavy area (user play 2026-12-10, 22:38-22:46) the game ran at 15-18 fps: the VU1 worker was busy
+9.5-9.7 s of every 10 s with about 40,000 interpreted runs per 10 s (`untranslated entries: 01e8`). Before
+and after that stretch there were none and the game ran at 55-60. The user's three F6 recordings of that
+area hold a program that is not in the game's table (entry 0x01e8, 186 pairs, key 0xA6BDB144E14DD27C;
+the other four programs in them are). `newprog/pick.py` keeps the 109 records that ran it,
+`aot_gen` (claude-vu1v2) translates only it, and `newprog/merge.py` appends it to the darkbat program file
+in `namespace newprog` (21 programs; its key matches none of the 20 old ones). The vu1reg passes
+(`xform_flags.py`, `xform_plain.py`, `xform_lower.py`) and `newprog/combine.py` (vu1reg's, also accepting
+`newprog::`) give `newprog_programs.cpp`, which `newprog/build_newprog.py` links over the playlog build
+as `ps2EntryRunner.vulkan-newprog.exe` and writes `run-newprog-test.cmd`.
+
+Replays (vu1reg's replay runner with this program file): the 109 records and all three recordings give
+the same output, machine state and cycle counts as the interpreter (`PS2X_VU1_AOT=0`), also with
+`PS2X_VU1_REG=0`. The new program runs about 8x faster than in the interpreter (109 records 0.38 ->
+0.047 s); the three recordings replay 3.6-4.6x faster as a whole. A 300 s bench (the route does not reach
+that area) boots with `21 built in`, 0 interpreted runs, no errors and no audio underruns, 56-60 fps.
+Without the new program: `run-playlog-test.cmd`.
 
 ## Off switches
 
