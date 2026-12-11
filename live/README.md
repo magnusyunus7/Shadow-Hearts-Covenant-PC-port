@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-gsupload-test.cmd` (logasync plus faster drawing: uploads in drawing order, palettes decoded once),
+* `launchers/`: `run-printfix-test.cmd` (disctray plus right menu numbers), `run-disctray-test.cmd` (gsupload plus the disc change working at the game's disc 2 screen),
+  `run-gsupload-test.cmd` (logasync plus faster drawing: uploads in drawing order, palettes decoded once),
   `run-logasync-test.cmd` (iopaot plus the run log written in the background),
   `run-iopaot-test.cmd` (scan3 plus the sound driver translated ahead of time),
   `run-scan3-test.cmd` (vu1all plus lighter music in some areas), `run-vu1all-test.cmd` (newprog plus every other VU1 program in the game translated),
@@ -713,8 +714,8 @@ rounds against stickfix).
 ### Disc changes (discswap build, test)
 
 The executable and the FIELD, BATTLE and OPENING overlays are byte-identical on both discs; only
-`SYSTEM.CNF`, `PKFINFO.TBL` and `LSD.PKB` differ. The game tells the discs apart by the boot file name
-in `SYSTEM.CNF` (the state machine at `0x228880` copies the 21 characters `cdrom0:\SLUS_210.4x;1`;
+`SYSTEM.CNF`, `PKFINFO.TBL` and `LSD.PKB` differ. The game tells the discs apart by the volume descriptor
+(sector 16: the state machine at `0x228880` reads the volume set number, 0 on disc 1 and 1 on disc 2;
 `SSHSys::DiskChange` at `0x3eea10` records the wanted disc). The port used one disc image and folder
 for the whole run, so the game could never see disc 2.
 
@@ -737,8 +738,8 @@ for the whole run, so the game could never see disc 2.
 
 Checked on the bench save: started on disc 2, the game boots, loads the save and plays in the field;
 a request outside a disc prompt is ignored and play continues; with the disc state set to 3 through
-the live probe, the request changes to disc 2 at once and the field keeps running. The story's own
-disc prompt has not been reached yet. `build_discswap.py` links over the rumble build as
+the live probe, the request changes to disc 2 at once and the field keeps running. At the story's own
+disc prompt the game stayed on the screen; see the disctray build. `build_discswap.py` links over the rumble build as
 `ps2EntryRunner.vulkan-discswap2.exe` (`run-discswap2-test.cmd`).
 
 ### Vibration on PlayStation pads (dsrumble build, test)
@@ -2032,6 +2033,41 @@ Check (`gsupload/verify.sh`): 44 recorded scenes at 2, 3 and 8 helpers, GPU and 
 same in all 176 replays; 102 more with random helper counts, band heights, spins and queue lengths: same, no hang.
 900 s of the battle script and 540 s of the room at normal speed: no errors, no audio underruns. A 600 s room run
 before that stalled once while Windows had the laptop in standby. Not yet played by the user.
+
+### Disc 2 screen (disctray build, test)
+
+At "Place Shadow Hearts II DISC 2 in the disc tray" Ctrl+F7 changed the disc but the game stayed on that screen.
+Its disc code (`0x22aa10`) sits in state 3 until `sceCdStatus` returns 1, the tray is open; only then does it
+check the disc type (state 2) and read the volume descriptor (state 1, `0x228880`: the volume set number is 0 on
+disc 1 and 1 on disc 2). The port's `sceCdStatus` always said "pause". `disctray/patch_disctray.py` (CD.cpp) makes
+it answer 1 once after a disc change the game was waiting for. `disctray/build_disctray.cmd` links it over
+gsupload as `ps2EntryRunner.vulkan-disctray.exe` and writes `run-disctray-test.cmd`.
+
+Checked from the user's end-of-disc-1 save: the gsupload build stays on the screen; this build goes on into disc 2
+at once, and 11 minutes of random input there ran without an error. A save made on disc 2 loads after a restart:
+the game starts on disc 1, asks for disc 2, and Ctrl+F7 goes on; with `PS2X_START_DISC=2` it does not ask.
+
+### Menu numbers (printfix build, test)
+
+Any text the game printed with more than one number had the second one 0: the menu's HP was `293/  0`, the cash
+102,000 instead of 102,623 and the play time 15:00:35 instead of 15:35:00. Display only, saves were right. The game
+saves each variable argument with `sd`, so each takes 8 bytes; the port's `vsprintf` stepped 4 and read the upper half
+of the first number as the second. `printfix/patch_printfix.py` (LibC.cpp) steps 8; `PS2X_PRINTF_OLD=1` = as before.
+`printfix/build_printfix.cmd` links it over disctray as `ps2EntryRunner.vulkan-printfix.exe` and writes
+`run-printfix-test.cmd`.
+
+### Disc 1 soak test
+
+`soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
+(`soak/mkpad.py`: mostly walking and confirming, some menus) while it samples memory; one line per save with
+speed, errors, audio underruns and memory. The 20 disc 1 saves, 4 minutes each (gsupload): no error, freeze or
+audio underrun, at most 66 MB of growth in a run; the average speed was 49.5 vblanks/s in the slowest one and 54.6-60 in
+the others. The GS frontend and backend, replayed over 44 recorded scenes with AddressSanitizer: no finding, and
+the same VRAM. The whole game with the port's drawing, memory, runtime, IOP and
+VU code built with AddressSanitizer, random input from three saves for 7 minutes each: no finding but two `strcpy`
+calls of the game itself onto overlapping text, which give the right result (172,800 such copies, 0 wrong).
+One 40-minute run from a late save (printfix): 59.1 vblanks/s on average, no error or underrun; memory 613 MB after
+6 minutes and 633 MB at the end.
 
 ## Off switches
 
