@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-logasync-test.cmd` (iopaot plus the run log written in the background),
+* `launchers/`: `run-gsupload-test.cmd` (logasync plus faster drawing: uploads in drawing order, palettes decoded once),
+  `run-logasync-test.cmd` (iopaot plus the run log written in the background),
   `run-iopaot-test.cmd` (scan3 plus the sound driver translated ahead of time),
   `run-scan3-test.cmd` (vu1all plus lighter music in some areas), `run-vu1all-test.cmd` (newprog plus every other VU1 program in the game translated),
   `run-newprog-test.cmd` (playlog plus one more translated VU1 program, for a heavy area),
@@ -2005,6 +2006,33 @@ from outside can lose the last moment's lines.
 A 320 s battle bench and a 600 s bench of that room: no errors, no audio underruns. Battles, 185 s each: 58.1 and
 58.4 vblanks/s with it, 55.1 without (random battles, so not a measured gain). Not yet played by the user.
 
+### Faster drawing: uploads in order, palettes once (gsupload build, test)
+
+In the user's slow stretches of 2026-12-11 the GS thread lost 3.1 of every 10 s waiting for the drawing helpers
+before texture uploads: the game keeps its streamed textures in the top byte of pages the frame buffer uses, so
+each upload overwrites a texture that queued draws still read (770-2,100 times in a 1-1.5 s capture). Two changes:
+
+* `gsupload/patch_ring.py` (GS_FRONTEND): uploads, GPU sprites and VBlank snapshots that clash with queued draws
+  go into the helpers' ring. The thread that brings the last of the 32 row strips to one does it; no strip goes
+  past it before. The GS thread goes on decoding. Batch ends no longer wait while more commands are queued, and
+  palette loads that load nothing (TEX0 of a texture without a palette) no longer wait at all. The GS thread in a
+  quiet room with the frame rate unlocked: 79 -> 42% busy, and the limit moved to the helpers.
+* `gsupload/patch_back.py` (GS_CPU_BACKEND): each helper drew each triangle once per row strip, and every time
+  decoded the palette again, texel by texel, and tested every row for being its own. A palette is now decoded once
+  per palette load and run of draws, a strip goes straight to its own rows, and strips without a row of the
+  triangle stop before its setup. Bands are 8 rows instead of 4 (`PS2X_GS_BAND_SHIFT=3` in the launcher).
+
+`gsupload/build_back.cmd` compiles both and links the offline bench, `gsupload/build_gsupload.cmd` links
+`ps2EntryRunner.vulkan-gsupload.exe` over logasync and writes `run-gsupload-test.cmd`; `--gs-wait` = the GS thread
+waits as before. Captures replayed offline: 0.87-1.30 s instead of 1.13-1.62 s (with 4-row bands). In the game, quiet room,
+frame rate unlocked (a benchmark build, not for play): 68-75 -> 92-105 vblanks/s; with other programs busy on the
+laptop 53-58 -> 74-79. Unlocked random battles: 62-69 vs 68-70, no measured gain (the game thread is the limit there).
+
+Check (`gsupload/verify.sh`): 44 recorded scenes at 2, 3 and 8 helpers, GPU and CPU sprites: the final VRAM is the
+same in all 176 replays; 102 more with random helper counts, band heights, spins and queue lengths: same, no hang.
+900 s of the battle script and 540 s of the room at normal speed: no errors, no audio underruns. A 600 s room run
+before that stalled once while Windows had the laptop in standby. Not yet played by the user.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -2028,6 +2056,8 @@ A 320 s battle bench and a 600 s bench of that room: no errors, no audio underru
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
 | `PS2X_IOP_SCAN3`, `PS2X_IOP_PROF` | The sound driver's third channel scan tests every channel; no `[iop-prof]` log line (scan3 build) |
+| `PS2X_GS_RING_OPS` | The GS thread waits for the helpers before clashing uploads, GPU sprites and snapshots again (gsupload build) |
+| `PS2X_GS_PAL_CACHE` | Palettes are decoded again for every triangle and row strip (gsupload build) |
 | `PS2X_LOG_ASYNC` | Log lines are written to disk by the thread that logs them (logasync build) |
 | `PS2X_IOP_AOT` | The sound driver is interpreted again (iopaot build) |
 | `PS2X_VU1_ALL` | The 34 VU1 programs translated ahead of time run in the interpreter again (vu1all build) |
