@@ -65,7 +65,8 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-newprog-test.cmd` (playlog plus one more translated VU1 program, for a heavy area),
+* `launchers/`: `run-vu1all-test.cmd` (newprog plus every other VU1 program in the game translated),
+  `run-newprog-test.cmd` (playlog plus one more translated VU1 program, for a heavy area),
   `run-playlog-test.cmd` (vifimg plus kept play logs, per-program VU1 times and F6 VU1 recording),
   `run-vifimg-test.cmd` (vu1reset plus texture-upload pieces wrapped in one reused buffer),
   `run-vu1reset-test.cmd` (iopcalls plus VU1 runs that clear the interpreter timing arrays
@@ -1928,6 +1929,28 @@ the same output, machine state and cycle counts as the interpreter (`PS2X_VU1_AO
 that area) boots with `21 built in`, 0 interpreted runs, no errors and no audio underruns, 56-60 fps.
 Without the new program: `run-playlog-test.cmd`.
 
+### Every VU1 program translated ahead of time (vu1all build, test)
+
+The newprog program's microcode turned out to be stored uncompressed in the game's executable. `vu1all/mpgscan.py`
+finds the VIF MPG uploads in `SLUS_210.41` (49 of them) and `vu1all/groups.py` joins them into 25 VU1 code
+images; the other disc 1 files hold none in plain form, and disc 2's executable is the same file. `mkaot.py`
+writes them as `aot_gen` input at the entries the game's programs use and `filter.py` drops the ones already
+in the table. 34 are new: nine main drawing programs (entry 0x01e8) and 25 smaller ones; which of them the game
+really starts is not known. `vu1all/make_input.cmd` runs these steps, the vu1reg passes and `addall.py`
+(newprog's programs file plus the new ones in `namespace vu1all`); `vu1all/build_vu1all.cmd` links it over the
+newprog build as `ps2EntryRunner.vulkan-vu1all.exe` (55 programs) and writes `run-vu1all-test.cmd`.
+`--no-vu1-all` (`PS2X_VU1_ALL=0`) runs the 34 in the interpreter again. The launcher also sets
+`PS2X_VU1_AOT_DUMP`, so a program that still has no translation is saved to `vu1-captures\untranslated.bin`.
+
+Check (`vu1all/cmp.ps1`, `scan_main.cpp`): no recordings of these programs exist, so each runs on the state and
+data of 780 recorded runs of other programs, as they are and changed at random (values, registers, flags, cycle
+budgets), in the interpreter and translated; registers, flags, cycles, data memory and GIF output are compared.
+About 139,000 cases, 0 differ. `cov.py` counts the translated blocks that ran: nearly all in most programs, the
+least in #50 (27 of 67) and #54 (69 of 131). All nine recordings of real scenes replay the same as the interpreter.
+On these made-up inputs the nine drawing programs run 2.5-6.4x faster than interpreted. A 900 s bench: 15.7M
+translated runs, 0 interpreted, no errors, no audio underruns, mean 58 vblanks/s; but none of the 34 runs on
+the bench route, so they have not been seen in the game yet.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1950,6 +1973,7 @@ Without the new program: `run-playlog-test.cmd`.
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_VU1_ALL` | The 34 VU1 programs translated ahead of time run in the interpreter again (vu1all build) |
 | `PS2X_VIF_IMAGE_BUF` | Each texture-upload piece is built in a new zero-filled vector again (vifimg build; `2` = check mode) |
 | `PS2X_VU1_LAZY_RESET` | Every VU1 run clears the interpreter timing arrays again (vu1reset build; `2` = check mode) |
 | `PS2X_IOP_RESOLVE_CACHE` | IOP guest library lookups walk every export table again (iopcalls build; `2` = check mode) |
