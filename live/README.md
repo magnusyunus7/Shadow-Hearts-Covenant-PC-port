@@ -65,7 +65,9 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vu1all-test.cmd` (newprog plus every other VU1 program in the game translated),
+* `launchers/`: `run-logasync-test.cmd` (iopaot plus the run log written in the background),
+  `run-iopaot-test.cmd` (scan3 plus the sound driver translated ahead of time),
+  `run-scan3-test.cmd` (vu1all plus lighter music in some areas), `run-vu1all-test.cmd` (newprog plus every other VU1 program in the game translated),
   `run-newprog-test.cmd` (playlog plus one more translated VU1 program, for a heavy area),
   `run-playlog-test.cmd` (vifimg plus kept play logs, per-program VU1 times and F6 VU1 recording),
   `run-vifimg-test.cmd` (vu1reset plus texture-upload pieces wrapped in one reused buffer),
@@ -1951,6 +1953,58 @@ On these made-up inputs the nine drawing programs run 2.5-6.4x faster than inter
 translated runs, 0 interpreted, no errors, no audio underruns, mean 58 vblanks/s; but none of the 34 runs on
 the bench route, so they have not been seen in the game yet.
 
+### Lighter music: the third channel scan (scan3 build, test)
+
+User play 2026-12-10, joined per 10 s from the run log and the CPU profile: from about 22:30 the sound CPU
+(IOP) ran 10-15 million instructions a second instead of 3-5, its share of the game thread went from
+12-16% to 35-42%, and in many 10 s stretches without VU1 trouble the game thread was 90-99% busy at
+44-51 vblanks/s. A fresh load of the user's save from there shows the same, so nothing piles up: it is that
+area's music. `iophist2` (instruction histogram): 41% of all IOP instructions are one loop of the sound driver,
+`0x8cb08`, which tests 128 channels one at a time with one or two in use. It has the shape of the two loops
+`iopscan` skips, and is now skipped the same way (`scan3/patch_scan3.py`): the loop's code is verified first and
+registers, instruction count and IOP time end up as if it had run.
+
+Check (`PS2X_IOP_SCAN_SKIP=2`, now with every register compared): 327,680 skips, 119,202 of them in the new
+loop, 0 differ. `run-scan3-test.cmd` runs it; `--scan3-old` (`PS2X_IOP_SCAN3=0`) tests every channel again.
+New log line `[iop-prof]`: where in IOP memory the sound work is (one random instruction per sample, 2,048
+samples a line; `PS2X_IOP_PROF=0` = off). With the skip off it shows the loop at 22% + 21%.
+
+### Sound driver translated ahead of time (iopaot build, test)
+
+`iopaot/iop_gen.py` reads a dump of IOP memory (`iophist2`, `PS2X_IOP_PCHIST_RAM`) and writes the sound driver and
+libsd as C++ (231 functions, 4,418 entry points; game code, so the output stays out of the repo).
+`iop_aot.h` runs it in place of `runPlain`. Each piece first checks that its instructions are still in IOP memory
+and that all of them fit in the budget; anything the fast interpreter does not run itself (sound registers,
+library imports, overflow) leaves the piece before that instruction, in the interpreter's exact state. A
+driver call is a C++ call. `iopaot/build_iopaot.cmd` links it over scan3 as
+`ps2EntryRunner.vulkan-iopaot.exe` and writes `run-iopaot-test.cmd`; `--iop-interp` (`PS2X_IOP_AOT=0`) interprets
+again, `PS2X_IOP_AOT=3` times both in turn.
+
+Check (`PS2X_IOP_FAST2=2`: every batch translated, undone, run again in the old loop; registers, RAM,
+instruction count and stop compared): 1,930 million instructions in two saves with different music, about two
+minutes of battles among them, 0 differ, 98-99% of them in translated code. 33 instead of 87 clock ticks per instruction (2.6x). In a quiet room of that area
+(12 voices): game thread busy 57.3% (vu1all) -> 53.8% (scan3) -> 47.9% (iopaot). A 900 s bench there: mean
+59.8 vblanks/s, no errors, no audio underruns; that room has no battles.
+Not yet played by the user.
+
+### Run log written in the background (logasync build, test)
+
+Every log line was written to `run.log` by the thread that logged it, and Windows sometimes takes long to
+accept a write. In the user's 39 minutes of 2026-12-10 the main thread, which shows the picture and logs a
+`[frame:upload]` line per picture, stood 47.6 s in log writes (up to 5.1 s in 10 s) and the game thread 12.8 s;
+22 of the 110 slow 10 s stretches had more than 0.3 s of it. `logasync/log_async.cpp` sends stdout and stderr
+through a pipe in memory (1 MB, minutes of log) and a thread copies it to the file, when the stream is a file.
+The rest of the pipe is written on exit, abort and crash: tested three ways with file writes at normal speed and
+30 and 300 ms slower (`PS2X_LOG_ASYNC_TEST=exit|crash|abort`, `PS2X_LOG_ASYNC_SLOW_MS`), no line lost. A kill
+from outside can lose the last moment's lines.
+
+`logasync/build_logasync.cmd` links it over iopaot as `ps2EntryRunner.vulkan-logasync.exe` and writes
+`run-logasync-test.cmd`; `--log-sync` (`PS2X_LOG_ASYNC=0`) writes the log as before. Time in log writes over
+90 s of a quiet room (`logasync/logwait.py`, from a CPU profile): main thread 2.7-3.2 -> 0.15-0.18 s, game thread
+0.45-0.51 -> 0.01-0.04 s; the same with every file write 300 ms slower. The frame rate in that room does not change.
+A 320 s battle bench and a 600 s bench of that room: no errors, no audio underruns. Battles, 185 s each: 58.1 and
+58.4 vblanks/s with it, 55.1 without (random battles, so not a measured gain). Not yet played by the user.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -1973,6 +2027,9 @@ the bench route, so they have not been seen in the game yet.
 | `PS2X_VU1_REG` | Translated VU1 programs with all their flag work again (vu1reg build) |
 | `PS2X_IOP_FAST_RET` | Every IOP `jr ra` through `step()`, old import decode and name compare (iopret build; `2` = check mode) |
 | `PS2X_IOP_VOICE_SKIP` | Sound driver voice, slot and channel loops run every pass (iopvoice build; `2` = check mode) |
+| `PS2X_IOP_SCAN3`, `PS2X_IOP_PROF` | The sound driver's third channel scan tests every channel; no `[iop-prof]` log line (scan3 build) |
+| `PS2X_LOG_ASYNC` | Log lines are written to disk by the thread that logs them (logasync build) |
+| `PS2X_IOP_AOT` | The sound driver is interpreted again (iopaot build) |
 | `PS2X_VU1_ALL` | The 34 VU1 programs translated ahead of time run in the interpreter again (vu1all build) |
 | `PS2X_VIF_IMAGE_BUF` | Each texture-upload piece is built in a new zero-filled vector again (vifimg build; `2` = check mode) |
 | `PS2X_VU1_LAZY_RESET` | Every VU1 run clears the interpreter timing arrays again (vu1reset build; `2` = check mode) |
