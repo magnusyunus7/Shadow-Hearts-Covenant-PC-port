@@ -3,11 +3,16 @@ import random,sys
 seed,secs,out=int(sys.argv[1]),int(sys.argv[2]),sys.argv[3]
 r=random.Random(seed)
 L=['# soak seed %d'%seed,'wait 15000','repeat 8 start 400 1500','cross 400 3000','cross 400 3000','up 400 1000','cross 400 15000','cross 400 12000']
-t=0; main=0; left=0
+t=0; main=0; left=0; step=0
+roam=len(sys.argv)>4
 ring=['up','up+right','right','down+right','down','down+left','left','up+left']
 dirs=['up','down','left','right','up+left','up+right','down+left','down+right']
 while t<secs*1000:
     x=r.random()
+    if roam:   # mostly walking: menus are left at once
+        step+=1
+        if step%10==0: L.append('repeat 5 circle 100 400'); t+=2500
+        x=0.3 if x<0.64 else 0.6 if x<0.87 else 0.8 if x<0.90 else 0.88 if x<0.905 else 0.92 if x<0.95 else 0.96 if x<0.955 else 0.98
     if x<0.55:
         # keeps going one way for a while (turning a little at walls), then picks another
         if left<=0: main=r.randrange(8); left=r.randint(4,14)
@@ -24,6 +29,6 @@ while t<secs*1000:
     L.append('%s %d %d'%(b,h,g) if b else 'wait %d'%g); t+=h+g
     if b=='start': L.append('start 120 900'); t+=1000   # unpause again
     if b=='triangle':                                   # poke around the menu, then leave it
-        for _ in range(r.randint(0,10)): L.append('%s 100 %d'%(r.choice(['up','down','down','left','right','cross','cross']),r.randint(200,600))); t+=500
+        for _ in range(0 if roam else r.randint(0,10)): L.append('%s 100 %d'%(r.choice(['up','down','down','left','right','cross','cross']),r.randint(200,600))); t+=500
         L.append('repeat 6 circle 100 450'); t+=3300
 open(out,'w').write('\n'.join(L)+'\n')

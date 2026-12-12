@@ -65,7 +65,10 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-printfix-test.cmd` (disctray plus right menu numbers), `run-disctray-test.cmd` (gsupload plus the disc change working at the game's disc 2 screen),
+* `launchers/`: `run-vu16-test.cmd` (ownz plus two more VU1 programs on the helper threads, runs finished in order), `run-ownz-test.cmd` (robust plus blur and glow sprites on several threads), `run-robust-test.cmd` (gsown plus
+  messages for rare failures, pad released when minimized), `run-gsown-test.cmd` (vu1mt plus feedback draws in the helper ring),
+  `run-vu1mt-test.cmd` (safety plus VU1 drawing programs on three threads), `run-safety-test.cmd` (printfix plus card backup,
+  cut-off save repair, Esc no longer quits, VU0 math fixes), `run-printfix-test.cmd` (disctray plus right menu numbers), `run-disctray-test.cmd` (gsupload plus the disc change working at the game's disc 2 screen),
   `run-gsupload-test.cmd` (logasync plus faster drawing: uploads in drawing order, palettes decoded once),
   `run-logasync-test.cmd` (iopaot plus the run log written in the background),
   `run-iopaot-test.cmd` (scan3 plus the sound driver translated ahead of time),
@@ -2056,6 +2059,89 @@ of the first number as the second. `printfix/patch_printfix.py` (LibC.cpp) steps
 `printfix/build_printfix.cmd` links it over disctray as `ps2EntryRunner.vulkan-printfix.exe` and writes
 `run-printfix-test.cmd`.
 
+### Memory card safety, Esc, VU0 math (safety build, test)
+
+`safety/patch_safety.py` (MemoryCard.cpp, VU.cpp, LibC.cpp, ps2_runtime_fusion.cpp):
+* At the game's first card call both card folders are copied to `card-backups\<date-time>` next to them if they
+  changed since the last copy (`PS2X_CARD_BACKUP=0` = no copy). The start-up code touches the default card folder
+  before the test card is set, so the copy waits until the folder is the one in use.
+* A save cut off while it was written (its `icon.sys` still under the temporary name `xxxx.xxx`) gets `icon.sys`
+  back. Renames are tried again for half a second, a failed write is reported to the game, files are flushed when
+  closed, and closing the window waits (10 s at most) until 2 s after the last card write (`PS2X_CARD_SAFE=0` = off).
+* Esc is Circle on the keyboard pad but also closed the window; it no longer does (`PS2X_ESC_QUIT=1` = it does).
+* Checked against the game's own VU0 code: `sceVu0RotTransPers(N)` used its mode the wrong way round,
+  `sceVu0InnerProduct` and `sceVu0Normalize` included w, `sceVu0CameraMatrix` missed the direction; `fabs` and
+  `floor` on doubles read and wrote the wrong registers (a0/v0) (`PS2X_VU0_OLD=1`, `PS2X_FABS_OLD=1` = as before).
+
+`safety/build_safety.cmd` links it over printfix as `ps2EntryRunner.vulkan-safety.exe` and writes
+`run-safety-test.cmd`. Checked on a card copy with a cut-off save: the copy was made, `icon.sys` came back, the game
+loaded the save, and Esc left the game running.
+
+### VU1 drawing programs on three threads (vu1mt build, test)
+
+Two VU1 drawing programs take most of the VU1 time in the field. What they send to the GS depends only on their
+input in VU1 memory and on registers that two small setup programs load. `vu1mt/vu1mt_core.inc` (vu_core.cpp,
+PS2_MEMORY.cpp, ps2_vif1_interpreter.cpp through `vu1mt/patch_vu1mt.py`) copies registers and VU1 memory into one
+of 16 slots, queues "the packets of slot n" in the GS stream at that place and lets helper threads run the slots;
+every other program first waits for all slots, so what a program sees never depends on timing.
+`PS2X_VU1_PAR=0` = off, `2` = every run also done on one thread and compared; `PS2X_VU1_PAR_THREADS` 1-6 (3).
+
+Check mode on the saves of the second half of disc 1, 4 minutes each with random input, up to 5.4 million runs
+per save: 0 differing GS packets. Wales town, same input: 48.1 -> 53.5 vblanks/s on average.
+`vu1mt/build_vu1mt.cmd` links it over safety as `ps2EntryRunner.vulkan-vu1mt.exe`, writes `run-vu1mt-test.cmd`;
+`vu1mt/prof.py` sums a `PS2X_PROFILE` file by thread.
+
+### Feedback draws in the helper ring (gsown build, test)
+
+A draw that reads the picture it draws into stopped the GS thread until the helpers were done and was then drawn
+there. `gsown/patch_own.py` (GS_FRONTEND, GS_CPU_BACKEND) puts it in the helper ring in order instead, with its own
+texture page cache (`--own-wait` / `PS2X_GS_OWN_RING=0` = as before). Same VRAM on the 44 recorded scenes
+(`gsown/verify.sh`); no speed change alone. `gsown/build_gsown.cmd` links it over vu1mt.
+
+### Rare failures shown, pad released when minimized (robust build, test)
+
+`robust/patch_robust.py`: a graphics device failure (`quick_exit(72)`) and an error on the game thread used to close
+the window without a word; both now write a `[fatal]` line and show a message box (`PS2X_ERROR_BOX=0` = line only,
+for unattended runs). While the window is minimized raylib reads no input, so a held button stayed down; the pad
+now reads as released while minimized and for 0.25 s after. `vsprintf` cut every text at 255 characters; the
+opening text window has a 512-byte buffer and now gets it, the two 64-byte callers are held to 64.
+`PS2X_ROBUST_OLD=1` = all as before. `robust/build_robust.cmd` compiles, `robust/link_robust.cmd` links over gsown.
+
+### Blur and glow sprites on several threads (ownz build, test)
+
+In a real-time story scene with a sepia filter the game ran at 20-21 vblanks/s: two kinds of full-screen sprites
+were drawn on one thread. `ownz/patch_ownz.py` (GS_FRONTEND, GS_CPU_BACKEND):
+* A sprite that reads its own target is drawn by the serial-sprite threads when every texel a pixel reads comes at
+  or after that pixel in the one-thread order (a second bilinear tap of weight 0 does not count). The one-thread draw
+  then reads only values from before the draw, so the threads read their texels from a copy made before it.
+  24-bit textures now too.
+* A draw whose alpha test never passes, with a failing pixel keeping its depth, writes no depth, so a depth buffer
+  over its texture no longer makes it a feedback draw.
+
+`PS2X_GS_OWNZ_OLD=1` / `--ownz-old` = as before. Same VRAM on 46 recorded scenes, 184 runs (`ownz/verify.sh`); the
+scene's recording replays in 0.5-0.8 s instead of 2.1-2.9 s. In the game, same input: 20-21 -> 59-60 vblanks/s in
+that scene; Wales town unchanged. `ownz/build_bench.cmd` compiles, `ownz/link_ownz.cmd` links over robust.
+
+### Two more VU1 programs on the helper threads, runs finished in order (vu16 build, test)
+
+The area sweep (`soak/sweep.py`, 361 disc 1 areas) found forest and street areas at 23-36 vblanks/s. `soak/busy.py`
+on a `PS2X_PROFILE` file: the MTVU worker 93-98% busy, its helpers 8%; two VU1 programs that vu1mt runs on one thread
+(keys 69ca7f8fcc218a84, 812 words, and e12ac94d257af736) took most of the time. `vu16/patch_vu16.py` (vu_core.cpp of
+vu1mt) lets them run on the helper threads as well; `PS2X_VU1_PAR_KEYS` = the keys to add (hex, comma-separated),
+`none` / `--vu16-old` = only the vu1mt pair. Same random input, same areas: 30-43 -> 54-60 vblanks/s in the slow
+stretches.
+
+Check mode then found a vu1mt bug in HE_07_U: one object is drawn by a chain of D873.. runs that each go on from the
+one before (count in VU1 qword 020, saved loop state in 024, vertices in 021-022, registers and buffers with them);
+queued in parallel, the later ones started from the state before the chain, 202 runs drew other packets. Runs now
+count as finished only in queue order, and a run whose qwords 020 and 024 at the start are not what the run before it
+left there is run again on what one thread would have had: that run's registers (vf2-vf14 from a setup program in
+between), its memory and the VIF writes since. A study over about 900,000 such reruns on any fixed store qword in four
+areas: only those with both 020 and 024 different changed packets. `PS2X_VU1_PAR_ORDER=0` = as before, `2` = run again
+on any fixed qword. The fixed store qwords are read from each program's code (`vu16/vuscan2.py` lists them offline).
+Check mode in HE_07_U and the slow areas: 0 differing packets; about 1,200 reruns per 10 s in HE_07_U, none in the slow
+areas. `vu16/build_vu16.cmd` links it over ownz.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2069,10 +2155,30 @@ calls of the game itself onto overlapping text, which give the right result (172
 One 40-minute run from a late save (printfix): 59.1 vblanks/s on average, no error or underrun; memory 613 MB after
 6 minutes and 633 MB at the end.
 
+`soak/sweep.py` goes through the disc 1 areas one after another (it moves the party with the live probe, then random
+input; the area list is not in the repo). All 361 areas on the ownz build: no error; one jump into AP_02_U ended on a
+jump to address 0, not seen again in eight more jumps into it on ownz and printfix, and OP_01_U shows no picture after
+a forced jump on printfix too, so both are taken as effects of the forced jump. vu16 build in VU1 check mode
+(`PS2X_VU1_PAR=2`, every queued run compared with a separate interpreter): 73 areas with HE_07_U, 45 million runs, and
+the 20 saves for 150 s each, 24 million runs: 0 runs with other packets, no error. The 20 saves on vu16 for 4 minutes
+each: no error or underrun, 58.8 vblanks/s on average (53.0-60 per save), 518-604 MB. `soak2.ps1` (20 saves) and
+`sweep.py` wait for their own game to close before they look for one the user started.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
 |---|---|
+| `PS2X_CARD_BACKUP` | No copy of the memory cards at the first card call (safety build) |
+| `PS2X_CARD_SAFE` | No cut-off save repair, rename retry, write error or flush, closing does not wait for a save (safety build) |
+| `PS2X_ESC_QUIT` | Set to `1`: Esc closes the window again (safety build) |
+| `PS2X_VU0_OLD`, `PS2X_FABS_OLD` | Set to `1`: old VU0 macros, old double `fabs`/`floor` (safety build) |
+| `PS2X_VU1_PAR` | VU1 drawing programs on the MTVU thread only; `2` = check mode (vu1mt build) |
+| `PS2X_GS_OWN_RING` | Feedback draws stop the GS thread again (gsown build) |
+| `PS2X_ROBUST_OLD` | Set to `1`: silent close, pad as left when minimized, 255-character texts (robust build) |
+| `PS2X_ERROR_BOX` | `[fatal]` line without a message box (robust build) |
+| `PS2X_GS_OWNZ_OLD` | Set to `1`: blur and glow sprites on one thread again (ownz build) |
+| `PS2X_VU1_PAR_KEYS` | Set to `none`: only the two vu1mt programs on the helper threads (vu16 build) |
+| `PS2X_VU1_PAR_ORDER` | Queued VU1 runs finish in any order and are never run again: wrong packets in HE_07_U (vu16 build) |
 | `PS2X_GS_CSR_REV` | GS reports revision 0 again (game clock 4.5 times fast) |
 | `PS2X_EE_TIMER_REALTIME` | Timer 0 follows emulated time only |
 | `PS2X_VU1_AOT` | Translated VU1 programs off |
