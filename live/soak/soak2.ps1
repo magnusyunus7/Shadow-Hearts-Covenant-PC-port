@@ -1,6 +1,6 @@
 # soak.ps1 -secs N -saves a,b,.. -tag T [-exe ..] [-launcher ..] [-extra ..] : one run per save (index into the list of
 # every save on the user's two cards), random pad input, on a COPY of the card; samples memory every 10 s.
-param([int]$secs=240,[int[]]$saves,[string]$tag='s',[string]$exe='ps2EntryRunner.vulkan-printfix.exe',[string]$launcher='run-printfix-test.cmd',[string]$extra='',[int]$seed=1,[switch]$roam)
+param([int]$secs=240,[int[]]$saves,[string]$tag='s',[string]$exe='ps2EntryRunner.vulkan-printfix.exe',[string]$launcher='run-printfix-test.cmd',[string]$extra='',[int]$seed=1,[switch]$roam,[string]$setmap='')
 $W=(Resolve-Path "$PSScriptRoot\..").Path; $G="$W\vulkan-prototype\game"; $A=$PSScriptRoot
 Add-Type -AssemblyName System.Drawing
 $all = @(Get-ChildItem "$G\test-card\mc0\BASLUS-21041-SH2\SH2-0*") + @(Get-ChildItem "$G\test-card\mc1\BASLUS-21041-SH2\SH2-0*")
@@ -12,6 +12,7 @@ foreach ($i in $saves) {
   $name="$tag-$i"; $card="$A\card-$name\mc0"; New-Item -ItemType Directory -Force $card | Out-Null
   if (-not (Test-Path "$card\BASLUS-21041-SH2")) { Copy-Item -Recurse "$G\bench\card-1211\mc0\BASLUS-21041-SH2" "$card\BASLUS-21041-SH2" }
   Copy-Item $all[$i].FullName "$card\BASLUS-21041-SH2\SH2-003" -Force
+  if ($setmap) { & py -3.11 -I "$A\setmap.py" "$card\BASLUS-21041-SH2\SH2-003" $setmap }  # start in another area
   & py -3.11 -I "$A\mkpad.py" ($seed*100+$i) ($secs) "$A\$name.pad.txt" $(if ($roam) { "roam" })
   $t0=Get-Date
   $o = & "$W\claude-padscript\bench.ps1" -secs 0 -exe $exe -launcher $launcher -extra "PS2X_EE_TIMER_REALTIME=0;PS2X_GS_PARSTATS=1;PS2X_VU1_KEY_SAMPLE=;PS2X_VU1_AOT_DUMP=$A\untr-$name.bin;PS2X_GSDUMP=$A\cap-$name.bin;PS2X_VULKAN_MC_ROOT=$card;PS2X_PAD_SCRIPT=$A\$name.pad.txt$(if ($extra) { ";$extra" })"

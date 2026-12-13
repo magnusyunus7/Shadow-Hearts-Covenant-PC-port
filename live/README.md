@@ -65,7 +65,7 @@ object, the script that patches the generated code is kept instead.
   per flip and prints a change and "confetti" score per flip, so a glitch frame stands out.
 * `capture/gsreplay.cpp`: replays one GIF packet file onto one VRAM snapshot through the
   live GS frontend (CPU or Vulkan) and writes the resulting VRAM.
-* `launchers/`: `run-vu16-test.cmd` (ownz plus two more VU1 programs on the helper threads, runs finished in order), `run-ownz-test.cmd` (robust plus blur and glow sprites on several threads), `run-robust-test.cmd` (gsown plus
+* `launchers/`: `run-vu16m-test.cmd` (vu16 plus the music speed fix), `run-vu16-test.cmd` (ownz plus two more VU1 programs on the helper threads, runs finished in order), `run-ownz-test.cmd` (robust plus blur and glow sprites on several threads), `run-robust-test.cmd` (gsown plus
   messages for rare failures, pad released when minimized), `run-gsown-test.cmd` (vu1mt plus feedback draws in the helper ring),
   `run-vu1mt-test.cmd` (safety plus VU1 drawing programs on three threads), `run-safety-test.cmd` (printfix plus card backup,
   cut-off save repair, Esc no longer quits, VU0 math fixes), `run-printfix-test.cmd` (disctray plus right menu numbers), `run-disctray-test.cmd` (gsupload plus the disc change working at the game's disc 2 screen),
@@ -2142,6 +2142,23 @@ on any fixed qword. The fixed store qwords are read from each program's code (`v
 Check mode in HE_07_U and the slow areas: 0 differing packets; about 1,200 reruns per 10 s in HE_07_U, none in the slow
 areas. `vu16/build_vu16.cmd` links it over ownz.
 
+### Music speed fix (musicfix build, test)
+
+The battle music played about twice as fast as on the PS2, same pitch. The sound driver (SDRV_IOP.IRX) uses two
+IOP timers: a 1 ms timer (16-bit, compare 0x9000 from `USec2SysClock(1000)`), and a 32-bit timer that waits for the
+next note. Both handlers read the counter and return the next compare: the period, or counter + 1536 when they ran
+late. Before arming the note timer, the driver subtracts the counter (the time already spent) from the wait. The
+port restarted the counter only after the handler had run, so the handler saw a whole period on it: every other
+note wait shrank to 1536 cycles, and the 1 ms timer stretched and wrapped (about 780 ticks per second instead of
+1000). `musicfix/patch_musicfix.py` (IOP timer manager of ioptrim) puts the counter back to 0 at the compare match,
+before the handler, as the hardware's zero-return mode does; the next match counts from there.
+`PS2X_IOP_TIMER_ZR=0` / `--music-old` = as before. Same save and input: the 1 ms timer exactly 10,000 per 10 s
+(was 7,400-8,500), note-timer interrupts 6,700 -> 4,456 and key-ons 3,844 -> 2,703 over the same 3 minutes.
+`musicfix/build_musicfix.cmd` links it over printfix (`ps2EntryRunner.vulkan-musicfix.exe`) and over vu16
+(`ps2EntryRunner.vulkan-vu16m.exe`, `run-vu16m-test.cmd`).
+The 20 saves 4 minutes each with random input, on both: 0 errors, 0 audio underruns, the 1 ms timer at 10,000 per
+10 s on every save; 59.5 (printfix base) and 59.3 (vu16 base) vblanks/s on average.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2178,6 +2195,7 @@ each: no error or underrun, 58.8 vblanks/s on average (53.0-60 per save), 518-60
 | `PS2X_ERROR_BOX` | `[fatal]` line without a message box (robust build) |
 | `PS2X_GS_OWNZ_OLD` | Set to `1`: blur and glow sprites on one thread again (ownz build) |
 | `PS2X_VU1_PAR_KEYS` | Set to `none`: only the two vu1mt programs on the helper threads (vu16 build) |
+| `PS2X_IOP_TIMER_ZR` | IOP timer counter restarts after the compare handler: music too fast (musicfix build) |
 | `PS2X_VU1_PAR_ORDER` | Queued VU1 runs finish in any order and are never run again: wrong packets in HE_07_U (vu16 build) |
 | `PS2X_GS_CSR_REV` | GS reports revision 0 again (game clock 4.5 times fast) |
 | `PS2X_EE_TIMER_REALTIME` | Timer 0 follows emulated time only |
