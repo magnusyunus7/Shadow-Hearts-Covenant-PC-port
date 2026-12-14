@@ -27,63 +27,100 @@ HELPERS = r'''        // The palette entries GSCpuBackend::LoadClutUnlocked writ
                     out.push_back(static_cast<uint16_t>(d + 256u));
             }
         }
-        bool clutForward(const Command &c, const Footprint &f, std::array<uint16_t, 512> &read)
+        // Fills read[] with the palette entries queued uploads hold: each from the newest upload of the palette
+        // that has it (indices to fromUp). False = wait as before (also when some entries are only in memory).
+        bool clutForward(const Command &c, const Footprint &f, std::array<uint16_t, 512> &read,
+                         std::vector<uint16_t> &fromUp, bool &partial)
         {
+            fromUp.clear();
+            partial = false;
             if (!clutForwardOn())
                 return false;
             if (c.tex0.csm != 0u) { ++m_fwdWhy[1]; return false; }
             if (footConflicts(f, m_q)) { ++m_fwdWhy[5]; return false; }
-            // The latest posted work its source clashes with must be a whole upload of it, not done yet.
-            const Epoch *hit = nullptr;
-            for (size_t i = m_epochs.size(); i-- > 0;)
-                if (footConflicts(f, m_epochs[i].f))
-                {
-                    hit = &m_epochs[i];
-                    break;
-                }
-            if (!hit) { ++m_fwdWhy[6]; return false; }
-            if (doneRuns() >= hit->end) { ++m_fwdWhy[2]; return false; } // its data may be freed
-            const PostedRun &up = m_ring[(hit->end - 1u) % kRingSize];
-            if (up.op != RingOp::Upload || !up.cmd || !up.xferFirst) { ++m_fwdWhy[0]; return false; }
-            const GSTransferCommand &x = up.transfer;
             const uint32_t cpsm = c.tex0.cpsm;
             const bool sixteen = cpsm == GS_PSM_CT16 || cpsm == GS_PSM_CT16S;
-            if (!(sixteen || cpsm == GS_PSM_CT32) || x.bitbltbuf.dpsm != cpsm || x.bitbltbuf.dbp != c.tex0.cbp ||
-                x.trxpos.dsax != 0u || x.trxpos.dsay != 0u || x.trxpos.dir != 0u || x.direction != 0u)
-            {
-                ++m_fwdWhy[x.bitbltbuf.dbp != c.tex0.cbp ? 3 : 4];
-                if (m_fwdShown < 12u)
-                {
-                    ++m_fwdShown;
-                    std::fprintf(stderr, "[gs-clut] no forward: cbp=%u cpsm=%u psm=%u csa=%u | upload dbp=%u dbw=%u dpsm=%u pos=%u,%u size=%ux%u dir=%u\n",
-                                 unsigned(c.tex0.cbp), cpsm, unsigned(c.tex0.psm), unsigned(c.tex0.csa), unsigned(x.bitbltbuf.dbp), unsigned(x.bitbltbuf.dbw),
-                                 unsigned(x.bitbltbuf.dpsm), unsigned(x.trxpos.dsax), unsigned(x.trxpos.dsay), unsigned(x.trxreg.rrw), unsigned(x.trxreg.rrh), unsigned(x.trxpos.dir));
-                }
-                return false;
-            }
-            const uint32_t w = x.trxreg.rrw, h = x.trxreg.rrh, bpp = sixteen ? 2u : 4u;
-            const std::vector<uint8_t> &d = up.cmd->data;
-            if (w == 0u || h == 0u || d.size() < size_t(w) * h * bpp) { ++m_fwdWhy[7]; return false; }
+            if (!(sixteen || cpsm == GS_PSM_CT32)) { ++m_fwdWhy[4]; return false; }
             const bool fourBit = c.tex0.psm == GS_PSM_T4 || c.tex0.psm == GS_PSM_T4HL || c.tex0.psm == GS_PSM_T4HH;
             const uint32_t entryCount = fourBit ? 16u : 256u;
             const uint32_t destinationBase = (static_cast<uint32_t>(c.tex0.csa) & (sixteen ? 0x1Fu : 0x0Fu)) << 4u;
             const bool suffix = !sixteen && !fourBit;
-            for (uint32_t entry = suffix ? destinationBase : 0u; entry < entryCount; ++entry)
+            const uint32_t first = suffix ? destinationBase : 0u, bpp = sixteen ? 2u : 4u;
+            std::array<bool, 256> have{};
+            uint32_t left = entryCount - first, fromUploads = 0;
+            const uint64_t done = doneRuns();
+            for (size_t i = m_epochs.size(); left && i-- > 0;)
             {
-                const uint32_t si = (entry & ~0x18u) | ((entry & 0x08u) << 1u) | ((entry & 0x10u) >> 1u);
-                const uint32_t px = si & 0x0Fu, py = si >> 4u;
-                if (px >= w || py >= h) { ++m_fwdWhy[7]; return false; }
-                const uint8_t *q = d.data() + (size_t(py) * w + px) * bpp;
-                const uint32_t dst = (suffix ? entry : destinationBase + entry) & (sixteen ? 0x1FFu : 0x0FFu);
-                if (sixteen)
-                    read[dst] = static_cast<uint16_t>(q[0] | (q[1] << 8));
+                const Epoch &e = m_epochs[i];
+                if (!footConflicts(f, e.f))
+                    continue;
+                if (e.end <= done)
+                    break; // this and all before it are in memory
+                const PostedRun &r = m_ring[(e.end - 1u) % kRingSize];
+                const GSTransferCommand &x = r.transfer;
+                if (r.op == RingOp::Upload && uploadMissesClut(x, c.tex0))
+                    ++m_fwdSkip; // another palette in the same page
+                else if (r.op == RingOp::Upload && r.cmd && r.xferFirst && x.bitbltbuf.dpsm == cpsm && x.bitbltbuf.dbp == c.tex0.cbp &&
+                         x.trxpos.dsax == 0u && x.trxpos.dsay == 0u && x.trxpos.dir == 0u && x.direction == 0u &&
+                         x.trxreg.rrw != 0u && x.trxreg.rrh != 0u)
+                {
+                    const uint32_t w = x.trxreg.rrw, h = x.trxreg.rrh;
+                    const std::vector<uint8_t> &d = r.cmd->data;
+                    for (uint32_t entry = first; entry < entryCount; ++entry)
+                    {
+                        const uint32_t k = entry - first;
+                        if (have[k])
+                            continue;
+                        const uint32_t si = (entry & ~0x18u) | ((entry & 0x08u) << 1u) | ((entry & 0x10u) >> 1u);
+                        const uint32_t px = si & 0x0Fu, py = si >> 4u;
+                        if (px >= w || py >= h)
+                            continue; // not in this upload
+                        if ((size_t(py) * w + px + 1u) * bpp > d.size()) { ++m_fwdWhy[8]; return false; } // in a later piece
+                        const uint8_t *q = d.data() + (size_t(py) * w + px) * bpp;
+                        const uint32_t dst = (suffix ? entry : destinationBase + entry) & (sixteen ? 0x1FFu : 0x0FFu);
+                        read[dst] = static_cast<uint16_t>(q[0] | (q[1] << 8));
+                        fromUp.push_back(static_cast<uint16_t>(dst));
+                        if (!sixteen)
+                        {
+                            read[dst + 256u] = static_cast<uint16_t>(q[2] | (q[3] << 8));
+                            fromUp.push_back(static_cast<uint16_t>(dst + 256u));
+                        }
+                        have[k] = true;
+                        --left;
+                    }
+                    ++fromUploads;
+                }
                 else
                 {
-                    read[dst] = static_cast<uint16_t>(q[0] | (q[1] << 8));
-                    read[dst + 256u] = static_cast<uint16_t>(q[2] | (q[3] << 8));
+                    ++m_fwdWhy[r.op == RingOp::Upload ? 3 : 0];
+                    if (m_fwdShown < 12u && r.op == RingOp::Upload)
+                    {
+                        ++m_fwdShown;
+                        std::fprintf(stderr, "[gs-clut] no forward: cbp=%u cpsm=%u psm=%u csa=%u | upload dbp=%u dbw=%u dpsm=%u pos=%u,%u size=%ux%u dir=%u\n",
+                                     unsigned(c.tex0.cbp), cpsm, unsigned(c.tex0.psm), unsigned(c.tex0.csa), unsigned(x.bitbltbuf.dbp), unsigned(x.bitbltbuf.dbw),
+                                     unsigned(x.bitbltbuf.dpsm), unsigned(x.trxpos.dsax), unsigned(x.trxpos.dsay), unsigned(x.trxreg.rrw), unsigned(x.trxreg.rrh), unsigned(x.trxpos.dir));
+                    }
+                    return false;
                 }
+                // Draws of this batch come before its upload: they may have written the entries still to find.
+                if (left && footConflicts(f, e.q)) { ++m_fwdWhy[7]; return false; }
             }
+            if (!fromUploads) { ++m_fwdWhy[6]; return false; }
+            // Entries no queued upload holds would come from memory; check mode found such palettes differ (the
+            // backend reads memory through its page cache), so those still wait.
+            if (left != 0u) { ++m_fwdPartial; return false; }
             return true;
+        }
+        // True if the upload x writes none of the blocks a palette at tex0.cbp is read from (cbp .. cbp+3 at most).
+        static bool uploadMissesClut(const GSTransferCommand &x, const GSTex0Reg &tex0)
+        {
+            const uint32_t dp = x.bitbltbuf.dpsm;
+            if (!(dp == GS_PSM_CT32 || dp == GS_PSM_CT24 || dp == GS_PSM_CT16 || dp == GS_PSM_CT16S) || x.direction != 0u ||
+                x.trxpos.dsax != 0u || x.trxpos.dsay != 0u || x.trxpos.dir != 0u || x.trxreg.rrw > 16u || x.trxreg.rrh > 16u)
+                return false;
+            // Up to 16x16 from the start: CT32/CT24 blocks dbp+0..3, CT16 dbp+0..1, all in dbp's page.
+            const uint32_t ub = x.bitbltbuf.dbp, cb = tex0.cbp;
+            return ub > cb + 3u || ub + 3u < cb;
         }
         static bool clutCheckOn()
         {
@@ -119,7 +156,9 @@ def apply(s, sub):
             bool xferFirst = false; // claude-clutring: Upload: first data of its transfer
             uint32_t stripUnion = 0;''')
     s = sub(s, '''        GSCpuBackend m_uploadCpu;''', '''        size_t m_xferSeen = 0; // claude-clutring: bytes of the current host-to-local transfer so far
-        uint64_t m_fwdWhy[8]{};  // claude-clutring: why a palette was not taken from an upload
+        uint64_t m_fwdWhy[9]{};
+        uint64_t m_fwdSkip = 0; // claude-clutring: uploads of another palette in the same page passed over
+        uint64_t m_fwdPartial = 0; // claude-clutring: palettes only partly in queued uploads (they wait)  // claude-clutring: why a palette was not taken from an upload
         uint32_t m_fwdShown = 0;
         uint64_t m_clutChecks = 0, m_clutBad = 0;
         GSCpuBackend m_uploadCpu;''')
@@ -127,7 +166,7 @@ def apply(s, sub):
             '''            uint64_t clutSkip = 0;         // claude-clutring: CLUT loads that read nothing, run without a wait
             uint64_t clutFwd = 0;          // claude-clutring: palettes taken from an upload, no wait''')
     s = sub(s, '''<< " clutskip=" << m_stats.clutSkip << " deferred="''',
-            '''<< " clutskip=" << m_stats.clutSkip << " clutfwd=" << m_stats.clutFwd << " fwdwhy=" << m_fwdWhy[0] << "," << m_fwdWhy[1] << "," << m_fwdWhy[2] << "," << m_fwdWhy[3] << "," << m_fwdWhy[4] << "," << m_fwdWhy[5] << "," << m_fwdWhy[6] << "," << m_fwdWhy[7] << " clutcheck=" << m_clutChecks << "/" << m_clutBad << " deferred="''')
+            '''<< " clutskip=" << m_stats.clutSkip << " clutfwd=" << m_stats.clutFwd << " fwdwhy=" << m_fwdWhy[0] << "," << m_fwdWhy[1] << "," << m_fwdWhy[2] << "," << m_fwdWhy[3] << "," << m_fwdWhy[4] << "," << m_fwdWhy[5] << "," << m_fwdWhy[6] << "," << m_fwdWhy[7] << "," << m_fwdWhy[8] << " fwdskip=" << m_fwdSkip << " fwdpartial=" << m_fwdPartial << " clutcheck=" << m_clutChecks << "/" << m_clutBad << " deferred="''')
     # the LoadClut case
     s = sub(s, '''                                if (clutSkipOn() && clutReadsNothing(c.tex0))
                                 {
@@ -136,21 +175,24 @@ def apply(s, sub):
                                 }
                                 else
                                     runCommand(c, &f);''', '''                                std::array<uint16_t, 512> read;
+                                static thread_local std::vector<uint16_t> fromUp;
+                                bool partial = false;
                                 if (clutSkipOn() && clutReadsNothing(c.tex0))
                                 {
                                     ++m_stats.clutSkip; // claude-clutring: no memory read, so no wait
                                     execute(c);
                                 }
-                                else if (clutForwardOn() && conflictsAny(f) && clutForward(c, f, read))
+                                else if (clutForwardOn() && conflictsAny(f) && clutForward(c, f, read, fromUp, partial))
                                 {
                                     // claude-clutring: entries from the upload that wrote them, no wait
                                     ++m_stats.clutFwd;
-                                    clutMirror(c.tex0);
                                     std::array<uint16_t, 512> cur;
+                                    if (partial)
+                                        execute(c); // the entries no queued work writes, from memory now
+                                    else
+                                        clutMirror(c.tex0);
                                     m_cpu->CopyClutUnlocked(cur);
-                                    static thread_local std::vector<uint16_t> idx;
-                                    clutEntries(c.tex0, idx);
-                                    for (uint16_t i : idx)
+                                    for (uint16_t i : fromUp)
                                         cur[i] = read[i];
                                     if (clutCheckOn())
                                     {
@@ -183,4 +225,9 @@ def apply(s, sub):
 ''', '''                                    m_xfer = Xfer::Fresh;
                                     m_xferSeen = 0u; // claude-clutring
 ''')
+    s = sub(s, '''            uint64_t end; // finished once every strip has passed this many runs
+            Footprint f;''', '''            uint64_t end; // finished once every strip has passed this many runs
+            Footprint f;
+            Footprint q; // claude-clutring: of that, the draws before the op alone''')
+    s = sub(s, '''            Epoch e{index + 1u, m_q};''', '''            Epoch e{index + 1u, m_q, m_q};''')
     return s

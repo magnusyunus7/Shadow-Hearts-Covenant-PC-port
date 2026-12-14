@@ -2173,10 +2173,14 @@ away, and the load waited for all queued drawing so that the backend could read 
 * `clutring/patch_clutring.py` (GS_FRONTEND of ownz), step 1: a CLUT load that reads nothing (CLD 4/5 with the
   CBP kept, or a palette format the backend does not load) runs at once; the GS thread keeps a copy of the
   backend's two CBP registers to know. In this game nearly all loads are CLD 1, so no measured gain alone.
-* `clutring/patch_ring.py`, step 2: when the latest queued work that writes the palette's pages is a ring upload
-  that wrote the whole palette from the first byte of its transfer (CT32/CT16 at CBP, from 0,0, not done yet),
-  the GS thread takes the entries from that upload's data and sets them in the backend (`SetClutUnlocked`, in a
-  copy of `gs_cpu_backend.h` that the patch script makes in `inc/`). Anything else waits as before.
+* `clutring/patch_ring.py`, step 2: when queued ring uploads hold the palette, the GS thread takes each entry from
+  the newest upload of it at CBP (CT32/CT16, from 0,0, first piece of its transfer, not done yet) and sets the
+  palette in the backend (`SetClutUnlocked`, in a copy of `gs_cpu_backend.h` that the patch script makes in
+  `inc/`). Small uploads to other blocks of the same page (another palette) are passed over. A palette with
+  entries no queued upload holds waits as before (reading those from memory gave other palettes in check mode),
+  as does anything else.
+  The game often uploads a 256-colour palette and later only its first 16 colours (8x2), for T8 textures; in
+  battles and boss skills the waits for those cost up to 2.8 s of every 10 s on the GS thread.
 
 `PS2X_GS_CLUT_FORWARD=0` = step 1 only, `PS2X_GS_CLUT_SKIP=0` = no step 1, `--clut-wait` = both off, as before;
 `PS2X_GS_CLUT_CHECK=1` = check mode (each palette taken from an upload is also loaded the old way and compared).
@@ -2185,11 +2189,12 @@ away, and the load waited for all queued drawing so that the backend could read 
 stretch, palette fences 3,400 -> 0 per 10 s (about 310,000 palettes per run taken from uploads). Quiet saves: same.
 
 Check (`clutring/verify.sh`): the 44 recorded scenes at 2, 3 and 8 helpers, GPU and CPU sprites, final VRAM the
-same in all 176 replays (56 of them take palettes from uploads). Check mode in IN_00_U and five disc 1 saves:
-14,000 palettes compared, 0 differ (check mode waits after each, so fewer are taken); an earlier version with
-the same choice of palettes, checked in order without waiting: 1.5 million compared, 0 differ.
-The 20 disc 1 saves and the disc 2 save 4 minutes each with random input: 0 errors, 0 audio underruns, 59.6
-vblanks/s on average. Not yet played by the user.
+same in all 176 replays. Check mode (waits after each palette it checks, so fewer are taken): IN_00_U, five disc 1
+saves and a disc 2 battle, about 20,000 palettes compared, 0 differ. A battle start on disc 2: palette waits 128
+(2.8 s) -> 0 in its heaviest 10 s. The 20 disc 1 saves and four disc 2 saves 4 minutes each with random input (with
+the memory reads still on): 0 errors, 1 audio underrun while Windows put the laptop in standby. The user's 71-minute
+disc 2 session on the first version (palettes from one whole upload only): no error, 58.2 vblanks/s on average;
+in a boss skill the drawing helpers were the limit (4.3 of 10 s waiting for ring space) besides palette waits.
 
 ### Disc 1 soak test
 
