@@ -62,6 +62,18 @@ t = t.replace(old, '''            if (compareDue)
                     timer.counterBaseCycle = matchCycle;
                 }
                 schedule(timer, currentCycle);
+                // A handler that ran late can return a compare the counter has already passed. On the PS2 it
+                // runs at once and never does; here the counter would go all the way round first (about
+                // 2 minutes for the 32-bit note timer, a stuck note). Such a compare matches now.
+                const uint32_t lateCompare = timer.width == 16u ? (timer.compare & 0xFFFFu) : timer.compare;
+                if (timer.compareCallback.function != 0u && lateCompare <= counterValue(timer, currentCycle))
+                {
+                    static uint64_t lateMatches = 0u;
+                    if (++lateMatches <= 20u || lateMatches % 1000u == 0u)
+                        std::fprintf(stderr, "[iop-timer] late compare #%llu: timer %zu compare 0x%x already passed (counter 0x%x), matches now\\n",
+                                     static_cast<unsigned long long>(lateMatches), index, lateCompare, counterValue(timer, currentCycle));
+                    timer.compareCycle = currentCycle + ticksToCycles(timer, 1u);
+                }
                 continue;
             }
             timer.counterBase = 0u;

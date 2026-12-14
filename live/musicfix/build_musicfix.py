@@ -49,6 +49,7 @@ def launcher(base_name, name):
     old_exe = f'set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-{base_name}.exe"'
     assert body.count(old_exe) == 1
     body = body.replace(old_exe, f'set "SHC_RUNNER_OVERRIDE=%~dp0ps2EntryRunner.vulkan-{name}.exe"')
+    body = body.replace('set "PS2X_AUDIO_TARGET_MS="', 'set "PS2X_AUDIO_TARGET_MS=180"')  # sound 180 ms behind, as the user chose
     head = ['@echo off', 'setlocal',
             f'rem Music speed fix (claude-musicfix): run-{base_name}-test.cmd, but the IOP timer counter restarts at',
             'rem   the compare match before its handler runs, as on the PS2. The sound driver\'s 1 ms timer ran',

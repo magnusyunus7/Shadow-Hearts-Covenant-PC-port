@@ -566,7 +566,7 @@ rem Graveyard return fix: a story entry into GY_00_D records the map left, so th
 rem goes back to it instead of reloading the Graveyard. PS2X_GY_RETURN_FIX=0 turns it off.
 rem Live probe: edit probe.txt while the game runs; results go to probe.log (see live_probe.h).
 set "PS2X_AUDIO_STRETCH="
-set "PS2X_AUDIO_TARGET_MS="
+set "PS2X_AUDIO_TARGET_MS=180"
 set "PS2X_AUDIO_STATS=1"
 set "PS2X_SPU2_REALTIME="
 set "PS2X_SPU2="

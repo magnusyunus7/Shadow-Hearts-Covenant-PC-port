@@ -2,6 +2,7 @@
 # to map with probe pokes, with random pad input all the time. One line per map in sweep-<tag>.txt. Restarts the game when
 # it ends or stops showing frames. Skips maps already in sweep-<tag>.txt. Stops when the user starts a game.
 import os, re, subprocess, sys, time, pathlib, shutil
+from pathlib import Path
 tag, mapsf, exe, launcher = sys.argv[1:5]
 secs = float(sys.argv[5]) if len(sys.argv) > 5 else 22
 extra = sys.argv[6] if len(sys.argv) > 6 else ''
@@ -58,7 +59,7 @@ def boot():
     card = A/f'card-sweep-{tag}'/'mc0'
     if not card.exists():
         card.mkdir(parents=True); shutil.copytree(G/'bench'/'card-1211'/'mc0'/'BASLUS-21041-SH2', card/'BASLUS-21041-SH2')
-        src = G/'test-card'/'mc0'/'BASLUS-21041-SH2'/'SH2-012'
+        src = Path(os.environ['SWEEP_SAVE']) if os.environ.get('SWEEP_SAVE') else G/'test-card'/'mc0'/'BASLUS-21041-SH2'/'SH2-012'  # SWEEP_SAVE: another boot save
         dst = card/'BASLUS-21041-SH2'/'SH2-003'
         if src.is_dir():
             shutil.copytree(src, dst, dirs_exist_ok=True)

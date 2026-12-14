@@ -2158,6 +2158,38 @@ before the handler, as the hardware's zero-return mode does; the next match coun
 (`ps2EntryRunner.vulkan-vu16m.exe`, `run-vu16m-test.cmd`).
 The 20 saves 4 minutes each with random input, on both: 0 errors, 0 audio underruns, the 1 ms timer at 10,000 per
 10 s on every save; 59.5 (printfix base) and 59.3 (vu16 base) vblanks/s on average.
+Stuck notes (found in play): a handler the port runs late can return a compare the counter has already passed;
+on the PS2 the handler runs at once and never does. With the counter restarting at the match, such a compare
+waited for a full wrap, about 2 minutes for the 32-bit note timer, and the note playing then held. Such a compare
+now matches at once (`[iop-timer] late compare` in the log). Same saves and input: note-timer stalls of 80-140 s
+on 5 of 20 saves -> none. `run-vu16m-test.cmd` now has the sound 180 ms behind the picture, as printfix.
+
+### Palettes taken from their upload (clutring build, test)
+
+In IN_00_U (disc 2, about 44-48 vblanks/s in its heavy stretch) the GS thread lost 3.6 of every 10 s on fences
+before palette (CLUT) loads, about 3,400 per 10 s: the game uploads a 16x16 or 8x2 palette and loads it right
+away, and the load waited for all queued drawing so that the backend could read the palette from memory.
+
+* `clutring/patch_clutring.py` (GS_FRONTEND of ownz), step 1: a CLUT load that reads nothing (CLD 4/5 with the
+  CBP kept, or a palette format the backend does not load) runs at once; the GS thread keeps a copy of the
+  backend's two CBP registers to know. In this game nearly all loads are CLD 1, so no measured gain alone.
+* `clutring/patch_ring.py`, step 2: when the latest queued work that writes the palette's pages is a ring upload
+  that wrote the whole palette from the first byte of its transfer (CT32/CT16 at CBP, from 0,0, not done yet),
+  the GS thread takes the entries from that upload's data and sets them in the backend (`SetClutUnlocked`, in a
+  copy of `gs_cpu_backend.h` that the patch script makes in `inc/`). Anything else waits as before.
+
+`PS2X_GS_CLUT_FORWARD=0` = step 1 only, `PS2X_GS_CLUT_SKIP=0` = no step 1, `--clut-wait` = both off, as before;
+`PS2X_GS_CLUT_CHECK=1` = check mode (each palette taken from an upload is also loaded the old way and compared).
+`clutring/build_clutring.cmd` links `ps2EntryRunner.vulkan-clutring.exe` over vu16m and writes
+`run-clutring-test.cmd`. IN_00_U, same save and input, twice each: 47.8-48.1 -> 50.2-50.9 vblanks/s in the heavy
+stretch, palette fences 3,400 -> 0 per 10 s (about 310,000 palettes per run taken from uploads). Quiet saves: same.
+
+Check (`clutring/verify.sh`): the 44 recorded scenes at 2, 3 and 8 helpers, GPU and CPU sprites, final VRAM the
+same in all 176 replays (56 of them take palettes from uploads). Check mode in IN_00_U and five disc 1 saves:
+14,000 palettes compared, 0 differ (check mode waits after each, so fewer are taken); an earlier version with
+the same choice of palettes, checked in order without waiting: 1.5 million compared, 0 differ.
+The 20 disc 1 saves and the disc 2 save 4 minutes each with random input: 0 errors, 0 audio underruns, 59.6
+vblanks/s on average. Not yet played by the user.
 
 ### Disc 1 soak test
 
@@ -2181,6 +2213,12 @@ the 20 saves for 150 s each, 24 million runs: 0 runs with other packets, no erro
 each: no error or underrun, 58.8 vblanks/s on average (53.0-60 per save), 518-604 MB. `soak2.ps1` (20 saves) and
 `sweep.py` wait for their own game to close before they look for one the user started.
 
+Disc 2: `SWEEP_SAVE=<save file>` boots the sweep from another save. From a disc 2 save with `PS2X_START_DISC=2`,
+the 167 areas the disc 1 list leaves out (20 area groups of disc 2) on vu16m: 156 reached, 10 turned elsewhere by the
+game, 1 not tried (the game stayed in a scene twice), no error, 58.4 vblanks/s on average. The slowest, IN_00_U, runs
+at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_THREADS` 2 / 3 (default) / 5 gave
+42 / 44 / 30 there. A 57-minute disc 2 session played by hand (disc change with Ctrl+F7): no error, 58.7 on average.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |
@@ -2196,6 +2234,8 @@ each: no error or underrun, 58.8 vblanks/s on average (53.0-60 per save), 518-60
 | `PS2X_GS_OWNZ_OLD` | Set to `1`: blur and glow sprites on one thread again (ownz build) |
 | `PS2X_VU1_PAR_KEYS` | Set to `none`: only the two vu1mt programs on the helper threads (vu16 build) |
 | `PS2X_IOP_TIMER_ZR` | IOP timer counter restarts after the compare handler: music too fast (musicfix build) |
+| `PS2X_GS_CLUT_FORWARD` | Palette loads after an upload of that palette wait for all queued drawing again (clutring build) |
+| `PS2X_GS_CLUT_SKIP` | Palette loads that read nothing wait for all queued drawing again (clutring build) |
 | `PS2X_VU1_PAR_ORDER` | Queued VU1 runs finish in any order and are never run again: wrong packets in HE_07_U (vu16 build) |
 | `PS2X_GS_CSR_REV` | GS reports revision 0 again (game clock 4.5 times fast) |
 | `PS2X_EE_TIMER_REALTIME` | Timer 0 follows emulated time only |
