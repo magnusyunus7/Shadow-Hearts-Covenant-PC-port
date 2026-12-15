@@ -2196,6 +2196,30 @@ the memory reads still on): 0 errors, 1 audio underrun while Windows put the lap
 disc 2 session on the first version (palettes from one whole upload only): no error, 58.2 vblanks/s on average;
 in a boss skill the drawing helpers were the limit (4.3 of 10 s waiting for ring space) besides palette waits.
 
+### Album photo and screen copies (albumfix build, test)
+
+After Anastasia's Album the battle could show garbled ring backgrounds, noise on the menu and save screen, or a
+black screen; the second use often brought it back when the first was clean. Not a regression: printfix does it too.
+
+* The album takes its photo with a second copy of the SDK's `sceGsExecStoreImage` in the game code (0x35A7D0,
+  called from 0x359280). It reads the screen back through VIF1: a VIF1 DMA with the request (MSKPATH3, FLUSHA,
+  DIRECT with BITBLTBUF/TRXPOS/TRXREG/FINISH/TRXDIR=1), then VIF1_STAT.FDR and a VIF1 DMA to memory
+  (`D1_CHCR=0x100`). The port has no VIF1 read direction: it ran the photo buffer's old contents as VIF1
+  commands (stray unpacks, invalid VU1 instructions, GIF packets, MSKPATH3 left set), and the photo was whatever
+  the buffer held. `albumfix/albumfix.cpp` replaces 0x35A7D0: the request from the game's struct goes to the GS
+  and the result into the buffer (the struct's +0x80 is a buffer object, its data pointer at +4).
+* The ring and menu copies use the runtime stub `sceGsExecStoreImage` (0x2011E8). It sent the request as a GIF
+  DMA at once, while the half-size scene drawn just before could still be on the VU1 worker (old contents), and
+  the port drops a GIF DMA while D_CTRL.DMAE is off and parks it while PATH3 is masked (nothing back). It now
+  waits for the VU1 worker and queued drawing and sends the request to the GS directly.
+
+`PS2X_STORE_READBACK=0` = the game's own VIF1 readback as before, `PS2X_STORE_DIRECT=0` = the stub as before.
+`albumfix/build_albumfix.cmd` links `ps2EntryRunner.vulkan-albumfix.exe` over clutring and writes
+`run-albumfix-test.cmd`. Checks: a scripted fight on a disc 2 save (boss, Album > Aqua Raise, the ring pressed at
+fixed times) on the logging build: three album uses in one battle, each photo 688,128 bytes read, every ring
+background after them clean, no invalid VU1 instruction, 0 errors; the user's fights by hand on that build: clean.
+Menu copy on a disc 1 save on this build: 0 errors.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2241,6 +2265,8 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_IOP_TIMER_ZR` | IOP timer counter restarts after the compare handler: music too fast (musicfix build) |
 | `PS2X_GS_CLUT_FORWARD` | Palette loads after an upload of that palette wait for all queued drawing again (clutring build) |
 | `PS2X_GS_CLUT_SKIP` | Palette loads that read nothing wait for all queued drawing again (clutring build) |
+| `PS2X_STORE_READBACK` | The album's VIF1 screen readback runs the game's own code again: garbled rings or black screen (albumfix build) |
+| `PS2X_STORE_DIRECT` | Screen copies through the runtime stub again (albumfix build) |
 | `PS2X_VU1_PAR_ORDER` | Queued VU1 runs finish in any order and are never run again: wrong packets in HE_07_U (vu16 build) |
 | `PS2X_GS_CSR_REV` | GS reports revision 0 again (game clock 4.5 times fast) |
 | `PS2X_EE_TIMER_REALTIME` | Timer 0 follows emulated time only |
