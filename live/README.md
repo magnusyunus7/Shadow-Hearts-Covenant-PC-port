@@ -2220,6 +2220,68 @@ fixed times) on the logging build: three album uses in one battle, each photo 68
 background after them clean, no invalid VU1 instruction, 0 errors; the user's fights by hand on that build: clean.
 Menu copy on a disc 1 save on this build: 0 errors.
 
+### Glass shatter at battle start (tri16 build, test)
+
+The screen that breaks into shards when a battle starts is drawn as about 2,000 triangles per picture, textured with a
+16-bit copy of the screen. Those went through the one-pixel-at-a-time triangle loop, and three full-screen 16-bit
+clears and one 16-bit upload per picture went pixel by pixel too. `tri16/patch_tri16.py` and `tri16/patch_fill16.py`
+(over ownz's GS_CPU_BACKEND.cpp) add 16-bit textures to the 8-wide triangle loop and 16-wide rows for 16-bit fills and
+uploads. `PS2X_GS_TRI16=0` = as before. `tri16/build.cmd`, then `tri16/build_game.cmd`.
+
+### Moving picture in the Graveyard scene (scenevid build, test)
+
+In GY_05_U (disc 2) the panel with Jeanne's memory showed garbage. It is a 256x256 "ipum" video, 120 intra-only
+pictures in the PS2 IPU's own format, which the game's player (0x245ED0) decodes with the IPU registers; the port has
+no IPU, so the two picture buffers kept old memory. `scenevid/scenevid.cpp` replaces the player and decodes with
+FFmpeg's `ipu` decoder (0.8 ms per picture). `PS2X_SCENE_VIDEO=0` = as before. Confirmed by the user in the scene.
+
+### Lightning moves of the late bosses (ring and animname builds, test)
+
+A lightning move with many hits dropped to 14-30 pictures/s, with the game thread and the drawing both at their limit.
+
+* Drawing: the glow is dozens of layers of a 64x64 4-bit texture over most of the screen. `ring/patch_ring.py` (over
+  tri16's GS_CPU_BACKEND.cpp) unpacks the texture once per triangle. Heaviest capture 0.286 -> 0.220 s; 8 of 8
+  captures and 720 of 720 random lists give the same picture. `PS2X_GS_RING=0` = as before.
+* Game thread: effects set every animated value by its name, comparing strings. `animname/animname.cpp` does the common
+  names (rotateZ, scaleX/Y, transX/Y/Z, PolColR/G/B/A on parts of kind 6) directly; everything else runs the game's
+  code. `PS2X_ANIM_NATIVE=0` = as before, `2` = both, compared: 11 million calls at the boss and on four other saves, 0
+  differ.
+
+Both switched on and off every second inside one fight (three fights; separate runs differ too much, the boss picks
+other moves): +22% pictures/s in the slow stretches, faster in 43 of 49. The worst moment is still 14 -> 18.
+
+### Music stop that never answers (musicfade build, test)
+
+After the final boss the picture stayed white. The game's sound manager stops a piece of music by asking the sound
+driver and waiting for its reply (manager +0x4e5 = 3, +0x4e6 = 1 until the reply's callback 0x38CF40 raises it to 2);
+the reply never came, and the end of the battle waits for the sound manager. Raising that one byte in the running game
+let it go on to the ending. `musicfade/musicfade.cpp` wraps the manager's update (0x386680) and does the same when the
+reply is 90 frames late, counted after the fade time the game asked for. Replies normally take about 25 frames.
+`PS2X_MUSIC_STOP_TIMEOUT=0` = off, `N` = frames; `PS2X_MUSIC_STOP_LOG=1` = a line per stop and reply (on in
+`run-gamefast-test.cmd`). Why the reply went missing is not known. Test: the reply dropped on purpose at the end of a
+lost fight against the final boss: with the fix off the screen stays black, with it the game goes on after 150 frames.
+
+### Less work per guest call and malloc (gamefast build, test)
+
+In a 60-minute session to the end of the game, the stretches below 45 vblanks/s had the game thread 90-99% busy, and
+much of it was the port's own overhead. `gamefast/build_gamefast.cmd` (over musicfade) changes four places, all with
+the same results as before:
+
+* Guest malloc and free keep a list of the free blocks only (`heap_index.h`) instead of walking up to thousands of
+  allocated ones. `PS2X_GUEST_HEAP_INDEX=0` = as before, `2` = both, compared. 1.2 million random calls offline
+  (`fuzz.cmd`): same addresses and same free list.
+* `dispatchGuestBranch()` has a short path for an ordinary call; calls tied to a probe, a replay or one of the game
+  fixes take the old function. `PS2X_FAST_DISPATCH=0` = always the old one. The EE timer step's usual case is now a
+  few instructions without a stack frame.
+* `isSpecialAddress()`, run before most guest memory accesses, returns at once below 0x10000000.
+* The IOP step leaves early when no sample is due and every IOP thread waits past the new time.
+  `PS2X_IOP_QUIET=0` = always the long path.
+
+The same boss fight, traced for 75 s: game thread 2.10 -> 1.87 billion cycles per second, 3.12 -> 2.53 in the slow
+stretches. The fight's slowest moment stays at 32-36 vblanks/s, as drawing is the limit there now.
+Random play on eight saves of both discs, 200 s each, with every allocator call compared (about 600,000 calls): 0
+differ, 0 errors, 0 audio underruns, 58.8-60.0 vblanks/s on average per save.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2267,6 +2329,14 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_CLUT_SKIP` | Palette loads that read nothing wait for all queued drawing again (clutring build) |
 | `PS2X_STORE_READBACK` | The album's VIF1 screen readback runs the game's own code again: garbled rings or black screen (albumfix build) |
 | `PS2X_STORE_DIRECT` | Screen copies through the runtime stub again (albumfix build) |
+| `PS2X_GS_TRI16` | 16-bit textures, fills and uploads pixel by pixel: the shatter at battle start is slower (tri16 build) |
+| `PS2X_SCENE_VIDEO` | The game's own player for videos inside scenes: garbled panel in GY_05_U (scenevid build) |
+| `PS2X_GS_RING` | Big glow layers read the texture per pixel again (ring build) |
+| `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
+| `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |
+| `PS2X_GUEST_HEAP_INDEX` | Guest malloc walks all blocks again; `2` = check mode (gamefast build) |
+| `PS2X_FAST_DISPATCH` | Every guest call takes the long path again (gamefast build) |
+| `PS2X_IOP_QUIET` | The IOP step always takes the long path (gamefast build) |
 | `PS2X_VU1_PAR_ORDER` | Queued VU1 runs finish in any order and are never run again: wrong packets in HE_07_U (vu16 build) |
 | `PS2X_GS_CSR_REV` | GS reports revision 0 again (game clock 4.5 times fast) |
 | `PS2X_EE_TIMER_REALTIME` | Timer 0 follows emulated time only |
