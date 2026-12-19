@@ -2301,6 +2301,52 @@ fights: +11% pictures/s in the slow stretches, faster in 34 of 45 comparisons. T
 Random play on seven saves of both discs, 200 s each: 0 errors, 0 audio underruns, 58.5-60.0 vblanks/s on average per
 save.
 
+### Hot game functions translated again (hotgen build, test)
+
+The recompiled code keeps every PS2 register in memory and writes the program counter at every instruction, so the
+compiler can do little with it. `hotgen/hotgen.py` rewrites the hottest functions of a boss fight with the registers in
+local variables: same operations in the same order, written back before anything else can see them. 185 of 200 functions
+are converted; 14 giant ones are left out (half of the code, 5% of the time) and one is already native code. The list
+and the output come from the game and are not in the repository. `hot_swap.cpp` puts them in the function tables at
+start-up, only where the entry still points to the original. `PS2X_HOTGEN=0` = as before.
+
+Old against new offline (`hotgen/hottest.cpp`, random registers over memory dumps): about 462,000 runs, 9.6 million
+memory accesses and calls compared, 0 differ, 81% of the code blocks reached. Also from real inputs: a test build
+(`hotgen/rec`) records the registers at calls of these functions with a copy of the RAM, 84 moments in five saves and
+a boss fight; replayed as recorded and with a few registers changed (`rec/replay.sh`): 3.1 million runs, 0 differ. The
+blocks never reached (19%) are untested.
+Switched on and off every second inside one boss fight: the game thread needs 40% fewer cycles per picture in the slow
+stretches and 23% fewer elsewhere (fewer in 39 of 39 comparisons, one fight). Pictures/s there hardly change (+2.5%,
+near the noise): the drawing thread is the limit now.
+
+### Full-screen copies on all drawing threads (ownsplit build, test)
+
+A draw whose texture pages overlap the pages it writes ran on one thread with the helpers stopped. Full-screen 512x448
+copies were counted as such because their texture is declared 512x512; they took 2-8 ms each. `ownsplit/patch_own.py`
+(over clutring's GS_FRONTEND.cpp) uses the texels a sprite really takes, and also splits draws whose pixels each read
+only themselves. `PS2X_GS_OWN_SPLIT=0` = as before.
+
+80 of 80 capture checks and 320 of 320 random sprite lists (`ownsplit/fuzzown.py`) give the same picture. Replayed with
+8 drawing threads, against ringskip: 9-23% less time in seven of nine captures, two unchanged. Switched on and off every
+second inside one boss fight, three fights: +3% pictures/s in the slow stretches, faster in 15 of 26 comparisons, so
+barely above the noise.
+Also tried, no gain and not kept: helpers pinned to cores, weaker waits between uploads and draws, and leaving out
+repeated palette loads and page checks.
+
+### Shown picture read by rows (presfast build, test)
+
+The window thread turned video memory into the shown picture pixel by pixel through a function table, after a second
+4 MB copy of it. `presfast/patch_pres.py` (over ringskip's GS_CPU_BACKEND.cpp and ownsplit's GS_FRONTEND.cpp) reads
+whole rows for 32- and 24-bit pictures and works on the snapshot the window already holds.
+`PS2X_GS_PRESENT_FAST=0` = as before.
+
+Offline: 4.45 -> 0.96 ms per 640x448 picture. 9,000 random display set-ups (`presfast/prestest.cpp`) and 80 of 80
+capture checks: same pictures. In random play the window thread needs about half the cycles (1.35 -> 0.68 and 1.15 ->
+0.62 billion per second on two saves). It gives no measurable pictures/s, as the window thread was not the limit.
+Also tried on the drawing threads, no gain and not kept: waiting with MONITORX/MWAITX instead of spinning.
+hotgen, ownsplit and presfast together: random play on twelve saves of both discs, 200 s each, 15 minutes on one of
+them and a boss fight: 0 errors, 0 audio underruns, 59.0-60.0 vblanks/s on average per save.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2353,6 +2399,9 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_RING` | Big glow layers read the texture per pixel again (ring build) |
 | `PS2X_GS_RING_SKIP` | Transparent parts of glow layers are drawn again (ringskip build) |
 | `PS2X_GS_RING_SMALL` | Small glow triangles read the texture per pixel again (ringskip build) |
+| `PS2X_HOTGEN` | The hot game functions run as first recompiled (hotgen build) |
+| `PS2X_GS_OWN_SPLIT` | Full-screen copies within one buffer on one thread again (ownsplit build) |
+| `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |
 | `PS2X_GUEST_HEAP_INDEX` | Guest malloc walks all blocks again; `2` = check mode (gamefast build) |
