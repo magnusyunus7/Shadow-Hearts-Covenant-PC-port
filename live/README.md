@@ -2347,6 +2347,26 @@ Also tried on the drawing threads, no gain and not kept: waiting with MONITORX/M
 hotgen, ownsplit and presfast together: random play on twelve saves of both discs, 200 s each, 15 minutes on one of
 them and a boss fight: 0 errors, 0 audio underruns, 59.0-60.0 vblanks/s on average per save.
 
+### Freeze at a change of music (irqgate build, test)
+
+Rarely, about a second after an area appeared, the picture stopped for good while the music went on, with no error in the
+log (twice in 675 logs of random play, then caught live after 288 area jumps). The game (0x3B8270) was waiting without a time
+limit for a sound upload. The data had arrived on the IOP, but the sound driver thought the upload before it was still
+running: that flag shares a byte (0x902C8) with others, and the driver changes one of those with interrupts off when it
+starts a piece of music. The port only noted "interrupts off", so the upload-finished interrupt could come between the read
+and the write of that byte; the old value was written back and the next upload never started.
+
+`irqgate/patch_irqgate.py` (over gamefast's IOP sources) lets what is due wait while a thread has interrupts off or a
+handler runs, as on a PS2, for at most about 5 ms. `PS2X_IOP_IRQ_GATE=0` = as before.
+
+`irqgate/build.py aim` builds a test program that puts the interrupt into those few instructions. As before: the first hit
+froze the game in the same loop as the live case. With the fix: 319 hits in 100 area jumps, no freeze. Music stops change the
+same byte; the one hit there without that part of the fix did no harm, so covering it is a precaution. Random play on twelve
+saves of both discs, 200 s each, with the same input as for presfast: 0 errors, 0 audio underruns, 59.6-60.0 vblanks/s on
+average per save (presfast: 59.0-60.0).
+Tools: `soak/hop.py` jumps between areas in random order and leaves a frozen game open; `soak/threads.py`, `soak/ramread.py`
+and `soak/iopram.py` read its threads, main memory and IOP memory from outside (`hop.py` expects `ramread.py` in `he0/`).
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2401,6 +2421,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_RING_SMALL` | Small glow triangles read the texture per pixel again (ringskip build) |
 | `PS2X_HOTGEN` | The hot game functions run as first recompiled (hotgen build) |
 | `PS2X_GS_OWN_SPLIT` | Full-screen copies within one buffer on one thread again (ownsplit build) |
+| `PS2X_IOP_IRQ_GATE` | IOP interrupts come in while the driver has them off or a handler runs again; `2` = wait only while they are off (irqgate build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |

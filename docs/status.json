@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-19",
+  "updated": "2026-12-20",
   "milestones": [
     {"name": "Boots (disclaimer + title logo)", "state": "done"},
     {"name": "Pre-room story movie", "state": "done", "note": "picture and playback verified"},
@@ -18,7 +18,7 @@
     {"name": "Graphics (GS / VU1)", "state": "done", "note": "full-resolution picture, no known picture faults open"},
     {"name": "Movies (MPEG)", "state": "done", "note": "story movies and the small videos inside scenes play"},
     {"name": "Input", "state": "done", "note": "keyboard and controller verified, controller vibration added"},
-    {"name": "Sound", "state": "partial", "note": "music speed and stuck notes fixed; stretched when the game runs slow"},
+    {"name": "Sound", "state": "partial", "note": "music speed, stuck notes and a rare freeze fixed; stretched when slow"},
     {"name": "Speed", "state": "partial", "note": "mostly 55-60 of 60; the heaviest boss moves still drop to about 30"},
     {"name": "Memory card", "state": "done", "note": "game save and load verified"}
   ]

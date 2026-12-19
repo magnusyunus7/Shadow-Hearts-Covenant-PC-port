@@ -1,6 +1,6 @@
 # sweep.py <tag> <maps file> <exe> <launcher> [seconds per map]: boots once (save copy), then sends the running game from map
 # to map with probe pokes, with random pad input all the time. One line per map in sweep-<tag>.txt. Restarts the game when
-# it ends or stops showing frames. Skips maps already in sweep-<tag>.txt. Stops when the user starts a game.
+# it ends or stops showing frames. SWEEP_SEED=<n>: that random input instead of one from the clock. Skips maps already in sweep-<tag>.txt. Stops when the user starts a game.
 import os, re, subprocess, sys, time, pathlib, shutil
 from pathlib import Path
 tag, mapsf, exe, launcher = sys.argv[1:5]
@@ -36,6 +36,22 @@ def userplays():
     return [n for n, p in tasks() if n.lower() == 'cs2.exe' or (n.startswith('ps2Entry') and int(p) != pid)]
 
 
+def load():
+    """processor seconds so far: (all programs, the game, clock)"""
+    import ctypes
+    from ctypes import wintypes as T
+    K = ctypes.WinDLL('kernel32'); K.OpenProcess.restype = T.HANDLE
+    K.GetProcessTimes.argtypes = [T.HANDLE] + [ctypes.POINTER(ctypes.c_ulonglong)] * 4; K.CloseHandle.argtypes = [T.HANDLE]
+    idle, kern, user = (ctypes.c_ulonglong() for _ in range(3)); K.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kern), ctypes.byref(user))
+    g = 0; h = K.OpenProcess(0x1000, False, pid) if pid else None
+    if h:
+        a, b, k, u = (ctypes.c_ulonglong() for _ in range(4))
+        if K.GetProcessTimes(h, ctypes.byref(a), ctypes.byref(b), ctypes.byref(k), ctypes.byref(u)):
+            g = k.value + u.value
+        K.CloseHandle(h)
+    return (kern.value + user.value - idle.value) / 1e7, g / 1e7, time.time()
+
+
 def probe(text):
     (B/'probe.txt').write_text(text)
 
@@ -66,7 +82,8 @@ def boot():
         else:
             shutil.copy(src, dst)
     pad = A/f'sweep-{tag}.pad.txt'
-    subprocess.run(['py', '-3.11', '-I', str(A/'mkpad.py'), str(int(time.time()) % 100000), '6000', str(pad), 'roam'], check=True)
+    if os.environ.get('SWEEP_PAD'): shutil.copy(os.environ['SWEEP_PAD'], pad)
+    else: subprocess.run(['py', '-3.11', '-I', str(A/'mkpad.py'), os.environ.get('SWEEP_SEED') or str(int(time.time()) % 100000), '6000', str(pad), 'roam'], check=True)
     probe('')
     (B/'probe.log').write_text('')
     ex = (f'PS2X_EE_TIMER_REALTIME=0;PS2X_GS_PARSTATS=1;PS2X_VU1_KEY_SAMPLE=;PS2X_VU1_AOT_DUMP={A}\\untr-sweep-{tag}.bin;PS2X_GSDUMP={A}\\cap-sweep-{tag}.bin;'
@@ -143,7 +160,7 @@ def note(line):
 
 
 todo = [x.strip() for x in open(mapsf) if x.strip()]
-done = set(x.split()[0] for x in out.read_text().splitlines()) if out.exists() else set()
+done = set() if os.environ.get('SWEEP_REPEAT') else set(x.split()[0] for x in out.read_text().splitlines()) if out.exists() else set()
 tries = {}
 
 
@@ -171,7 +188,7 @@ def main():
             kill()
         else:
             note(f'{name} NOT TRIED'); continue
-        old = st[2]; newlog(); warp(st[0], name)
+        old = st[2]; newlog(); l0 = load(); warp(st[0], name)
         t0 = time.time(); seen = None; ended = False
         while time.time() - t0 < secs:
             time.sleep(1)
@@ -182,6 +199,7 @@ def main():
                 seen = time.time() - t0
             if userplays():
                 kill(); say('USER IS PLAYING, stopping'); sys.exit(1)
+        l1 = load(); d = max(l1[2] - l0[2], 1e-3); cores = f' cores game {(l1[1]-l0[1])/d:.1f} others {(l1[0]-l0[0]-l1[1]+l0[1])/d:.1f}' if not ended else ''
         log = newlog()
         fps = [float(x) for x in FPS.findall(log)]
         errs = [l for l in log.splitlines() if ERR.search(l)]
@@ -190,10 +208,14 @@ def main():
             shot(name)
         st = state()
         note(f'{name} from {old} {"REACHED in %.0fs" % seen if seen is not None else "not reached"} now {st[2] if st else "no frames for 4 s"}'
-             f' vblanks {" ".join("%.0f" % x for x in fps)} errors {len(errs)} underruns {under[-1] if under else "-"}'
+             f' vblanks {" ".join("%.0f" % x for x in fps)} errors {len(errs)} underruns {under[-1] if under else "-"}{cores}'
              + (' *** PROCESS ENDED ***' if ended else '') + (' *** NO FRAMES ***' if not ended and st is None else ''))
+        if fps and min(fps) < 40 and not ended:  # keep the log of a slow area
+            shutil.copy(B/'run.log', pics/f'slow-{name}.run.log')
         for l in errs[:3]:
             note('   ' + l[:200]) if False else say('   ' + l[:200])
+        if st is None and not ended and os.environ.get('SWEEP_KEEP'):  # leave the stuck game open to look at it
+            say(f'KEPT pid {pid}'); sys.exit(3)
         if ended or st is None:
             shutil.copy(B/'run.log', pics/f'bad-{name}.run.log'); shutil.copy(B/'probe.log', pics/f'bad-{name}.probe.log')
             kill()
