@@ -2282,6 +2282,25 @@ stretches. The fight's slowest moment stays at 32-36 vblanks/s, as drawing is th
 Random play on eight saves of both discs, 200 s each, with every allocator call compared (about 600,000 calls): 0
 differ, 0 errors, 0 audio underruns, 58.8-60.0 vblanks/s on average per save.
 
+### Transparent parts of glow layers (ringskip build, test)
+
+With gamefast the lightning moves are limited by drawing, and over half of what the glow layers draw is transparent.
+`ringskip/patch_ringskip.py` and then `ringskip/patch_ringrows.py` go over ring's GS_CPU_BACKEND.cpp:
+
+* Groups of 8 pixels whose texels all have source alpha 0 are left out, as the blend gives back the frame there. Small
+  triangles also do no Z work when their alpha test never lets Z through. `PS2X_GS_RING_SKIP=0` = as before.
+* The unpacked texture is now used for small glow triangles too: only the texture rows a screen line can read are
+  unpacked, when they are first needed. `PS2X_GS_RING_SMALL=0` = whole textures and big triangles only, `N` = pixels
+  per drawing thread from which a triangle takes this path (64).
+
+13 of 13 captures and 1,120 of 1,120 random list runs (`ringskip/fuzzskip.py`; `SMALL=1` small triangles, `HARD=1`
+extreme perspective) give the same picture. Replayed with 8 drawing threads, against ring: 6-15% fewer processor cycles
+in the four boss captures, 18% in a lava scene. Both switched on and off every second inside one boss fight, three
+fights: +11% pictures/s in the slow stretches, faster in 34 of 45 comparisons. The heaviest moments still drop to about
+27 vblanks/s. Also tried there: 5 drawing helpers instead of 8, no gain (8 was 2% faster, within the noise).
+Random play on seven saves of both discs, 200 s each: 0 errors, 0 audio underruns, 58.5-60.0 vblanks/s on average per
+save.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2332,6 +2351,8 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_TRI16` | 16-bit textures, fills and uploads pixel by pixel: the shatter at battle start is slower (tri16 build) |
 | `PS2X_SCENE_VIDEO` | The game's own player for videos inside scenes: garbled panel in GY_05_U (scenevid build) |
 | `PS2X_GS_RING` | Big glow layers read the texture per pixel again (ring build) |
+| `PS2X_GS_RING_SKIP` | Transparent parts of glow layers are drawn again (ringskip build) |
+| `PS2X_GS_RING_SMALL` | Small glow triangles read the texture per pixel again (ringskip build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |
 | `PS2X_GUEST_HEAP_INDEX` | Guest malloc walks all blocks again; `2` = check mode (gamefast build) |
