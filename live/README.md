@@ -2408,6 +2408,28 @@ Switched on and off inside one running game (`cmdpool/build.py ab`, `soak/priab.
 80 capture checks: same picture. Random play on twelve saves of both discs, 200 s each: 0 errors, 0 audio underruns, 55.3-60.0
 vblanks/s on average per save. The lowest, save 24, ran at 59.4-59.9 when played again with the change on and off.
 
+### Less bookkeeping on the GS thread (lean build, test)
+
+In the heaviest areas the GS thread, which hands the draws to the drawing helpers, is busy all the time, and much of that is
+bookkeeping. `lean/patch_lean.py` (over cmdpool's GS frontend):
+
+* The game loads each palette about 13 times per upload. A palette taken from a queued upload is kept in a small table and used again
+  while no ring work was posted since, the upload is still listed and no queued draw writes its pages; when it is the palette in use
+  already, nothing is copied at all.
+* The next drawing commands are fetched into the cache ahead of time, and the state of a draw is compared with the one before once per
+  command, not up to four times.
+* Always: page masks compared 128 bits at a time, the strips of a draw without a loop, no heap block per ring barrier.
+
+`PS2X_GS_LEAN=0` = the first two as before. Switched on and off inside one running game (`lean/build.py ab`, `soak/priab.py`) in the
+heaviest areas: the GS thread needs 34.5 instead of 39.2 million cycles per picture, pictures/s 54.6 against 53.6 (+1.0 +-0.9, not
+certain; the PC was busy). Ordinary play on two saves: +0.2 +-0.2 and -0.1 +-0.8. 80 capture checks and 1,440 random palette lists
+(`lean/fuzzclut.py`): same picture. Lists without the texture flush a game sends after an upload give either of two pictures
+depending on timing, with or without this change. Random play on twelve saves of both discs, 200 s each: 0 errors, 57.6-60.0 vblanks/s
+on average per save, one audio underrun in a burst of other programs (13-15 of 16 processor threads busy).
+
+Also tried: 64 instead of 16 VU1 runs ahead of the GIF thread and 16384 instead of 4096 queued GS commands. Slower (53.4 -> 49.8
+pictures/s in the slow stretches), so left out.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2467,6 +2489,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_FRAME_REUSE` | A new buffer for every shown picture again (cmdpool build) |
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
+| `PS2X_GS_LEAN` | Palettes read from their upload at every load, commands not fetched ahead, the draw state compared at every use again (lean build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |
