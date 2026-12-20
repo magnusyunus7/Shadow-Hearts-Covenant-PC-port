@@ -2367,6 +2367,29 @@ average per save (presfast: 59.0-60.0).
 Tools: `soak/hop.py` jumps between areas in random order and leaves a frozen game open; `soak/threads.py`, `soak/ramread.py`
 and `soak/iopram.py` read its threads, main memory and IOP memory from outside (`hop.py` expects `ramread.py` in `he0/`).
 
+### Main threads first (prio build, test)
+
+In the heaviest areas (GI_01_N, FU_17_U, SM_30_U) the game keeps about 13 of 16 processor threads busy, and other programs
+want some too. Windows gave them all equal turns, so the whole picture waited whenever one of the few threads everything else
+depends on had to queue for a core. `prio/patch_prio.py` (over gamefast's memory sources) raises those six: the game thread, the
+VU1 worker, the GIF thread and the three VU1 helpers. `PS2X_THREAD_PRIORITY=0` = as before, `1` = only a little. It stays off on
+processors with fewer than 8 threads, where it was not tested.
+
+Measured with `soak/priab.py`, which switches the priorities of one running game from outside every few seconds, pictures/s:
+
+| | All stretches | Slow stretches | Better in |
+|---|---|---|---|
+| Quiet PC | 54.3 -> 57.2 | 49.7 -> 55.0 | 6 of 6 slow ones |
+| Four busy programs beside it | 53.6 -> 55.7 | 44.0 -> 52.2 | 5 of 6 |
+| Game held to 8 processor threads | 43.0 -> 46.8 | 40.6 -> 44.9 | 15 of 20 |
+| Ordinary play, save 20 | 59.0 -> 59.0 | none | - |
+
+Raising the GS worker or the whole process as well added nothing clear. Random play on twelve saves of both discs, 200 s each:
+0 errors, 0 audio underruns, 57.8-60.0 vblanks/s on average per save. That is a little less than the irqgate soak (59.6-60.0) on a
+quieter PC; two of the saves played again with the change off and on in turn, four runs each: 57.6 and 57.7 pictures/s. The dips
+left come with bursts of other programs (editor, virus scanner, Windows memory compression).
+Tools: `soak/sysload.py` logs the processor use of every program and the game's memory; `soak/bgload.py` is the artificial load.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2422,6 +2445,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_HOTGEN` | The hot game functions run as first recompiled (hotgen build) |
 | `PS2X_GS_OWN_SPLIT` | Full-screen copies within one buffer on one thread again (ownsplit build) |
 | `PS2X_IOP_IRQ_GATE` | IOP interrupts come in while the driver has them off or a handler runs again; `2` = wait only while they are off (irqgate build) |
+| `PS2X_THREAD_PRIORITY` | The main threads get the same turns as the drawing helpers and other programs again (prio build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |

@@ -33,7 +33,7 @@
 <text x="856" y="334" fill="#8b949e" font-size="13" text-anchor="end">done - saved and reloaded at Apoina Tower</text>
 <circle cx="52" cy="355" r="6" fill="#3fb950"/>
 <text x="68" y="360" fill="#e6edf3" font-size="14">Later field areas</text>
-<text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">done - all 361 disc 1 areas visited in an automatic test</text>
+<text x="856" y="360" fill="#8b949e" font-size="13" text-anchor="end">done - automatic test of 528 areas on both discs</text>
 <circle cx="52" cy="381" r="6" fill="#3fb950"/>
 <text x="68" y="386" fill="#e6edf3" font-size="14">Disc 2</text>
 <text x="856" y="386" fill="#8b949e" font-size="13" text-anchor="end">done - disc change with Ctrl+F7; played through to the end</text>

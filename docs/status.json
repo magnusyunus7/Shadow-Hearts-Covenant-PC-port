@@ -9,7 +9,7 @@
     {"name": "Walk around the first area", "state": "done", "note": "Apoina Tower movement verified"},
     {"name": "First battle", "state": "done", "note": "Battle Basics advances and returns to the tower"},
     {"name": "Save and load (memory card)", "state": "done", "note": "saved and reloaded at Apoina Tower"},
-    {"name": "Later field areas", "state": "done", "note": "all 361 disc 1 areas visited in an automatic test"},
+    {"name": "Later field areas", "state": "done", "note": "automatic test of 528 areas on both discs"},
     {"name": "Disc 2", "state": "done", "note": "disc change with Ctrl+F7; played through to the end"},
     {"name": "Ending", "state": "done", "note": "final boss beaten, ending watched and game saved"}
   ],
