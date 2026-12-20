@@ -2390,6 +2390,24 @@ quieter PC; two of the saves played again with the change off and on in turn, fo
 left come with bursts of other programs (editor, virus scanner, Windows memory compression).
 Tools: `soak/sysload.py` logs the processor use of every program and the game's memory; `soak/bgload.py` is the artificial load.
 
+### Memory used again instead of asked for again (cmdpool build, test)
+
+The game took about 19,000 page faults per second, all the time. `soak/faultwatch.py` names the code behind them: the shown
+picture got a new 640x512x4 buffer every frame, 320 pages that Windows had to clear and map. `cmdpool/patch_pool.py` (over
+presfast's GS sources) changes three things:
+
+* The buffer of a picture no longer shown is used for the next one. `PS2X_GS_FRAME_REUSE=0` = as before.
+* The blocks of the drawing queue (496 bytes per command, allocated on one thread and freed on another) go round in a pool.
+  `PS2X_GS_CMD_POOL=0` = as before.
+* The history for the debug panel and a fault log, the whole drawing state for every draw and register write, is off.
+  `PS2X_GS_DEBUG_HISTORY=1` turns it on again.
+
+Switched on and off inside one running game (`cmdpool/build.py ab`, `soak/priab.py`) in the heaviest areas: the GIF thread needs
+30.4 instead of 36.6 million cycles per picture, page faults go from about 18,000 to nearly 0 per second, pictures/s stay the same
+(55.5 both ways), as the GIF thread is not the limit there. Ordinary play: -0.6 +-0.5 pictures/s on save 24, +0.6 +-0.5 on save 16.
+80 capture checks: same picture. Random play on twelve saves of both discs, 200 s each: 0 errors, 0 audio underruns, 55.3-60.0
+vblanks/s on average per save. The lowest, save 24, ran at 59.4-59.9 when played again with the change on and off.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2446,6 +2464,9 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_OWN_SPLIT` | Full-screen copies within one buffer on one thread again (ownsplit build) |
 | `PS2X_IOP_IRQ_GATE` | IOP interrupts come in while the driver has them off or a handler runs again; `2` = wait only while they are off (irqgate build) |
 | `PS2X_THREAD_PRIORITY` | The main threads get the same turns as the drawing helpers and other programs again (prio build) |
+| `PS2X_GS_FRAME_REUSE` | A new buffer for every shown picture again (cmdpool build) |
+| `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
+| `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
 | `PS2X_MUSIC_STOP_TIMEOUT` | A music stop without a reply waits for ever: white or black screen after a battle (musicfade build) |

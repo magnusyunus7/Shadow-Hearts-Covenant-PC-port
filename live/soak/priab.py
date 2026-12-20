@@ -1,6 +1,7 @@
 """priab.py <tag> <exe> <launcher> <maps> <minutes> <busy background threads> [extra]: one running game, its priorities switched from
 outside after every [frame:rate] line (5 s) in shuffled blocks: A as it is, B the few threads everything waits for +2, C the whole game
-above normal, D both, E as B with the GS worker too. AFF=<mask>: only those processor threads. NOJUMP=1: stays
+above normal, D both, E as B with the GS worker too, N: the file
+ABFILE exists (switches the changes of a test build off), O: it does not. CYC=<thread name>: that thread's processor cycles per picture. AFF=<mask>: only those processor threads. NOJUMP=1: stays
 in the save's own place and plays on. Prints vblanks/s and pictures/s per mode."""
 import sys,time,subprocess,runpy,os,re,random,collections,statistics as S,ctypes as C
 from ctypes import wintypes as T
@@ -28,7 +29,20 @@ def threads(pid):
     K.CloseHandle(s); return r
 CRIT=re.compile(os.environ.get('CRIT','GameThread|MTVU|GSFront|vu1par'),re.I)
 th=[];ph=None
+K.QueryThreadCycleTime.argtypes=[T.HANDLE,C.POINTER(C.c_ulonglong)]
+def cycles():
+    n=0
+    for nm,h,_ in th:
+        if nm==os.environ.get('CYC'):
+            v=C.c_ulonglong(); K.QueryThreadCycleTime(h,C.byref(v)); n+=v.value
+    return n
+cyc=collections.defaultdict(list)
 def mode(m):
+    if os.environ.get('ABFILE'):
+        f=Path(os.environ['ABFILE'])
+        if m=='N': f.write_text('off')
+        else: f.unlink(missing_ok=True)
+        return
     for n,h,p0 in th:
         if CRIT.search(n): K.SetThreadPriority(h,2 if m in 'BDE' else p0)
         elif n=='GSWorker': K.SetThreadPriority(h,2 if m=='E' else p0)
@@ -60,10 +74,12 @@ try:
         m=order.pop(); mode(m); g['newlog'](); d=''; t=time.time(); skip=True
         while time.time()-t<14:
             time.sleep(.05); d+=g['newlog'](); f=re.findall(r'uploads_per_s=([\d.]+) guest_vblank_per_s=([\d.]+)',d)
-            if f and skip: skip=False; d=d[d.rfind('guest_vblank_per_s'):][20:]; continue   # the line that still covers the mode before
-            if f and not skip: cur[m]=(float(f[-1][1]),float(f[-1][0])); res[m].append(cur[m]); break
+            if f and skip: skip=False; c0=cycles(); t1=time.time(); d=d[d.rfind('guest_vblank_per_s'):][20:]; continue   # the line that still covers the mode before
+            if f and not skip: cur[m]=(float(f[-1][1]),float(f[-1][0])); res[m].append(cur[m]); cyc[m].append((cycles()-c0)/1e6/max(1,cur[m][1]*(time.time()-t1))); break
         if len(cur)==len(MODES): blocks.append(cur); cur={}
-finally: finish()
+finally:
+    finish()
+    if os.environ.get('ABFILE'): Path(os.environ['ABFILE']).unlink(missing_ok=True)
 say(len(blocks),'full blocks')
 for sel,nm in ((lambda b:True,'all'),(lambda b:S.mean(x[0] for x in b.values())<57 or S.mean(x[1] for x in b.values())<52,'slow blocks')):
     bl=[b for b in blocks if sel(b)]
@@ -71,3 +87,5 @@ for sel,nm in ((lambda b:True,'all'),(lambda b:S.mean(x[0] for x in b.values())<
     for m in MODES:
         dv=[b[m][0]-b[MODES[0]][0] for b in bl]; dp=[b[m][1]-b[MODES[0]][1] for b in bl]; se=S.stdev(dp)/len(dp)**.5
         say(f"{nm} n={len(bl)} {m}: vblanks {S.mean(b[m][0] for b in bl):.1f} pictures {S.mean(b[m][1] for b in bl):.1f} | against {MODES[0]}: {S.mean(dv):+.1f} vblanks, {S.mean(dp):+.1f} +-{se:.1f} pictures, better in {sum(x>0.3 for x in dp)}, worse in {sum(x<-0.3 for x in dp)}")
+if os.environ.get('CYC'):
+    for m in MODES: say(f"{os.environ['CYC']} {m}: {S.mean(cyc[m]):.3f} million cycles per picture (median {S.median(cyc[m]):.3f}, n={len(cyc[m])})")
