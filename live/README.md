@@ -2449,6 +2449,25 @@ by itself on nomodel.
 Tools: `soak/stacks.py` prints the call stacks of the threads of a running or stuck game from outside, `soak/regs.py` its register
 contexts by address range. `soak/sweep.py` stops when two areas in a row cannot be tried (a disc 1 save with disc 2 in the drive, for one).
 
+### Animating a model that is not loaded (nomodel2 build, test)
+
+58 functions of the main program call themselves. The short ones that walk through lists or models were read for the same fault; the
+longer ones were not. One more can be handed an empty model: 0x240840 puts an animation on every part of a model, and four of its callers do not test for a model. `nomodel2/nomodel.cpp` (nomodel
+plus this function) leaves the animation out for an empty model and says so in the log; `PS2X_MODEL_GUARD=0` turns both guards off,
+`PS2X_MODEL_GUARD_TEST2=<n>` gives every n-th call an empty model. With every 20th emptied: guard off, the picture stopped for good at the
+first one; guard on, two went by and the game went on at 60. Not seen in the game by itself.
+
+Random play on the twelve saves (nomodel, 200 s each): 0 errors, 0 audio underruns, 56.1-60.0 vblanks/s on average per save, the slower
+ones while other programs were busy. Tour of all 361 disc 1 areas, 236 on nomodel and 125 on nomodel2: one error (the scene below), one
+audio underrun, 59.4 vblanks/s on average. No empty model came up by itself in either run. The slower areas follow the
+load of other programs, not the build: four of them on irqgate and nomodel2 in turn gave 47.3 and 48.4 with about 8 processor threads
+taken by other programs, 59.5 and 55.4 with 4 to 5. On a quiet PC both run the heaviest (MS_09_U) at 60.
+
+Two areas stop on the tour for reasons of the tour itself. OP_01_U (the opening) never shows a picture when jumped into, on every build
+since the first tour. SH_00_U plays a scene that puts Lucia alone in a team, "The Dancer"; with a save from before Lucia joins, the menu's
+list of characters does not hold her, the game's search for her has no end check, runs past the list and calls address 0. In ordinary
+play she is in the party by then.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2508,7 +2527,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_FRAME_REUSE` | A new buffer for every shown picture again (cmdpool build) |
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
-| `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build) |
+| `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build); nor does animating one (nomodel2) |
 | `PS2X_GS_LEAN` | Palettes read from their upload at every load, commands not fetched ahead, the draw state compared at every use again (lean build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
