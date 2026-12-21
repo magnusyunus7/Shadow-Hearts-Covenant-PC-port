@@ -2430,6 +2430,25 @@ on average per save, one audio underrun in a burst of other programs (13-15 of 1
 Also tried: 64 instead of 16 VU1 runs ahead of the GIF thread and 16384 instead of 4096 queued GS commands. Slower (53.4 -> 49.8
 pictures/s in the slow stretches), so left out.
 
+### Searching a model that is not loaded (nomodel build, test)
+
+An automatic tour of the disc 2 areas on the lean build stopped for good in SO_00_U, 138 areas without an error before it. Read from the
+frozen game: an event script (command 0x6AA, 0x34C320) looked for the part `ROOT` of the player's character while that character had no
+model. 0x2406B0 searches a model by calling itself for the first child and next sibling of a part. An empty model is address 0, low
+memory reads as zeros here, so part 0 has part 0 as its child: the search never ends and its stack runs down through all of the game's
+memory. The tour had just forced a jump out of the area, so the jump probably landed in the middle of the script; not seen in ordinary
+play, and 30 more forced jumps into the area were clean.
+
+`nomodel/nomodel.cpp` (lean plus one function): a search in an empty model (an address below 0x100000) gives 0, the game's own "not
+found", and a line in the log. `PS2X_MODEL_GUARD=0` = as before; `PS2X_MODEL_GUARD_TEST=<n>` gives every n-th search an empty model.
+With every 50th search emptied, the picture stopped at the first one with the guard off (twice, the same endless search in the trace);
+with it on more than 250 of them went by and the game went on. The tour of all 167 disc 2 areas (138 on lean, the last 29 on
+nomodel): 0 errors, one audio underrun, 59.4 vblanks/s on average, the same as the irqgate tour; no search in an empty model came up
+by itself on nomodel.
+
+Tools: `soak/stacks.py` prints the call stacks of the threads of a running or stuck game from outside, `soak/regs.py` its register
+contexts by address range. `soak/sweep.py` stops when two areas in a row cannot be tried (a disc 1 save with disc 2 in the drive, for one).
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2489,6 +2508,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_FRAME_REUSE` | A new buffer for every shown picture again (cmdpool build) |
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
+| `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build) |
 | `PS2X_GS_LEAN` | Palettes read from their upload at every load, commands not fetched ahead, the draw state compared at every use again (lean build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |

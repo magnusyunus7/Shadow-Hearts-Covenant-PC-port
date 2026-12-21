@@ -165,6 +165,7 @@ tries = {}
 
 
 def main():
+    missed = 0
     for name in todo:
         if name in done:
             continue
@@ -187,7 +188,11 @@ def main():
             shutil.copy(B/'run.log', pics/f'stuck-before-{name}.run.log'); shot(f'stuck-before-{name}')
             kill()
         else:
-            note(f'{name} NOT TRIED'); continue
+            note(f'{name} NOT TRIED'); missed += 1
+            if missed == 2:  # wrong save or disc: do not go through the whole list like this
+                say('two areas in a row could not be tried, stopping (right SWEEP_SAVE for this disc?)'); sys.exit(4)
+            continue
+        missed = 0
         old = st[2]; newlog(); l0 = load(); warp(st[0], name)
         t0 = time.time(); seen = None; ended = False
         while time.time() - t0 < secs:
