@@ -2468,6 +2468,49 @@ since the first tour. SH_00_U plays a scene that puts Lucia alone in a team, "Th
 list of characters does not hold her, the game's search for her has no end check, runs past the list and calls address 0. In ordinary
 play she is in the party by then.
 
+### Less memory (tlsfit and bufage builds, test)
+
+Save 10 with random play needs 519 MB after three minutes on nomodel2 and 382 MB on bufage. `soak/memwatch2.py` lists the private memory
+blocks of a running game once a minute, `soak/sizes.py` sums them by size and `soak/memdiff.py` compares two lists.
+
+* About 60 blocks of 2.9 MB, nearly empty: Windows copies all per-thread variables of the program for every thread that starts, those of the
+  graphics driver too. 2.88 of the 2.90 MB were one 48 KB table of the sprite drawing, which existed once for each of the 60 variants of that
+  function. `tlsfit/patch_tls.py` (over cmdpool's GS backend) has one table per drawing thread, made when it first draws such a sprite: 93 KB per
+  thread instead of 2,974. 80 capture checks: same picture. The drawing needs 2-4% fewer processor cycles on four captures
+  (`tlsfit/cycles.py`). No switch for this one.
+* The buffers kept for transfers to the VU1 worker and the GIF thread only ever grew, up to 96 MB, and were never given back.
+  `bufage/patch_age.py` (over prio's `PS2_MEMORY.cpp`) frees the ones nobody used for 30 s. `PS2X_DMA_POOL_AGE=<seconds>`, 0 = never, as before.
+
+Does it still grow? One game, 66 minutes without a restart, sent through 16 areas nine times without any other input (pgo3 build, `soak/sweep.py`
+with SWEEP_REPEAT and `soak/memfollow.py`, which lists the memory of the running game every 30 s): 399 MB on average in the first round, 410 to 415 in
+the eight after it, never above 421. 0 errors, 0 audio underruns, 58.8 vblanks/s on average with other programs running beside it. On
+nomodel2 save 10 went from 560 to 647 MB in 40 minutes of random play.
+
+### A fresh compiler profile (pgo3 build, test)
+
+The compiler decides from a recording of an earlier run which code is worth making fast (profile-guided optimisation). The game still used
+the one of 2026-11-29, which by now fitted 64% of the recorded code. `pgo3/` makes a new one for the bufage build:
+
+* `build_pgo3.py train` links a version that counts how often each path runs. It is 2 to 10 times slower, so `drive.py` presses the buttons by
+  the game's own clock and `train.sh` takes the counts once a minute (four saves, 14 minutes each).
+* Walking about hardly touches the drawing code that battles use. `replay_hook.cpp`, only in that version, draws saved captures instead of starting the
+  game (`replay.sh`, one at a time: running copies share their counters).
+* `merge.sh w6 6` puts both together, the captures counted six times; `build_pgo3.py use` links the game with the result. The recording itself is
+  not in the repository.
+
+With counts from walking only, drawing got 3-5% faster in half of the test scenes and not at all in the others. With both: 2.5-8.6% fewer processor cycles on
+six captures, one of them also in the recording (`tlsfit/multi.py`: programs in turn, one drawing thread). Other programs that share the cores make
+such numbers look bigger: the same comparison on a busy PC gave 7-17%. In the game (`soak/bldab.py`, bufage and pgo3 in turn, three runs each,
+standing in MS_09_U, HE_07_U and SM_30_U): 414 instead of 436 million cycles per picture for all threads together, no thread slower; all three run at 60 with
+both. 80 capture checks: same picture.
+
+Against nomodel2 the memory fixes and the profile add up to about 10% fewer cycles per picture (AD_12_U, AR_07_U, HE_06_U, HE_09_N and SK_06_U on a
+quiet PC; two runs of pgo3, one of nomodel2), both at 60 vblanks/s.
+
+Random play on the twelve saves, 200 s each: 0 errors, 0 audio underruns, 58.7-60.0 vblanks/s on average per save. Tour of 90 disc 1
+areas (every fourth): 0 errors, 8 audio underruns, 59.0 vblanks/s on average; nomodel2 on the same areas right after: 6 underruns, 59.7. Other
+programs were busier during the first of the two; five of the nine areas that dropped on either build could be tried again and ran at 60 with pgo3 on a quiet PC (`soak/toursum.py` sums up a tour).
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2528,6 +2571,7 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
 | `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build); nor does animating one (nomodel2) |
+| `PS2X_DMA_POOL_AGE` | Seconds until an unused transfer buffer is given back (30); `0` = never, as before (bufage build) |
 | `PS2X_GS_LEAN` | Palettes read from their upload at every load, commands not fetched ahead, the draw state compared at every use again (lean build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
 | `PS2X_ANIM_NATIVE` | Animated values set by name in the game's own code; `2` = check mode (animname build) |
