@@ -73,14 +73,14 @@ def watch():
 def boot():
     global pid, logpos
     card = A/f'card-sweep-{tag}'/'mc0'
-    if not card.exists():
-        card.mkdir(parents=True); shutil.copytree(G/'bench'/'card-1211'/'mc0'/'BASLUS-21041-SH2', card/'BASLUS-21041-SH2')
-        src = Path(os.environ['SWEEP_SAVE']) if os.environ.get('SWEEP_SAVE') else G/'test-card'/'mc0'/'BASLUS-21041-SH2'/'SH2-012'  # SWEEP_SAVE: another boot save
-        dst = card/'BASLUS-21041-SH2'/'SH2-003'
-        if src.is_dir():
-            shutil.copytree(src, dst, dirs_exist_ok=True)
-        else:
-            shutil.copy(src, dst)
+    # fresh at every start: the random input can save over it, on the disc change screen too
+    card.mkdir(parents=True, exist_ok=True); shutil.copytree(G/'bench'/'card-1211'/'mc0'/'BASLUS-21041-SH2', card/'BASLUS-21041-SH2', dirs_exist_ok=True)
+    src = Path(os.environ['SWEEP_SAVE']) if os.environ.get('SWEEP_SAVE') else G/'test-card'/'mc0'/'BASLUS-21041-SH2'/'SH2-012'  # SWEEP_SAVE: another boot save
+    dst = card/'BASLUS-21041-SH2'/'SH2-003'
+    if src.is_dir():
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+    else:
+        shutil.copy(src, dst)
     pad = A/f'sweep-{tag}.pad.txt'
     if os.environ.get('SWEEP_PAD'): shutil.copy(os.environ['SWEEP_PAD'], pad)
     else: subprocess.run(['py', '-3.11', '-I', str(A/'mkpad.py'), os.environ.get('SWEEP_SEED') or str(int(time.time()) % 100000), '6000', str(pad), 'roam'], check=True)

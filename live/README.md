@@ -2511,6 +2511,20 @@ Random play on the twelve saves, 200 s each: 0 errors, 0 audio underruns, 58.7-6
 areas (every fourth): 0 errors, 8 audio underruns, 59.0 vblanks/s on average; nomodel2 on the same areas right after: 6 underruns, 59.7. Other
 programs were busier during the first of the two; five of the nine areas that dropped on either build could be tried again and ran at 60 with pgo3 on a quiet PC (`soak/toursum.py` sums up a tour).
 
+Tour of all 167 disc 2 areas: 0 errors, 0 audio underruns, 59.6 vblanks/s on average, lowest 48; 11 jumps ended in another area. Tour of 93 more disc 1
+areas: 0 errors, 0 audio underruns, 59.3 on average, 3 jumps ended in another area. Five of the 93 dropped below 55 (GT_10_U to 27) while other programs
+used 5-10 cores; four of them could be tried again with nomodel2 and pgo3 in turn, two runs each, and pgo3 ran at 60 in all eight. A last tour of
+36 disc 1 areas: 0 errors, 0 audio underruns, 59.4 on average, one jump ended in another area. The last 143 disc
+1 areas on 2026-12-28, in two parts: 0 errors, 7 audio underruns, 59.7 and 58.9 on average, 5 jumps ended in another area. pgo3 has now been sent to all areas of
+both discs. Seven areas of that evening dropped, to 22 at the lowest, with other programs on up to 12 cores. Five of them could be tried again in turn with
+nomodel2, two runs each: four ran at 60 in both runs of pgo3, PA_06_U at 58.7 and 60. The other two, RU_05_N and SA_01_N, ran at 60 in a short tour later.
+Random play with other input on the twelve saves, 240 s each: 0 errors, one audio underrun, 57.7-60.0 on average per save, at most 450 MB. The two slowest
+saves (14 and 24: 58.0 and 57.7) gave 59.9 and 59.5 when repeated with the same input.
+
+The first part had stopped early: random input saved the game on the disc change screen, so every restart asked for disc 2. `soak/sweep.py` now takes a
+fresh copy of the save at every start. `soak/cpuwho.py` lists the cores used per program, Windows' own processes too. On a PC with 8 GB of RAM and more programs
+open than fit, the compression of memory by Windows alone takes 1-2 cores at times.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
