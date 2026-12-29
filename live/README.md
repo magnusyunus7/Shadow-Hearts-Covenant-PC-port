@@ -2525,6 +2525,43 @@ The first part had stopped early: random input saved the game on the disc change
 fresh copy of the save at every start. `soak/cpuwho.py` lists the cores used per program, Windows' own processes too. On a PC with 8 GB of RAM and more programs
 open than fit, the compression of memory by Windows alone takes 1-2 cores at times.
 
+### Fewer wake-ups and each picture shown once (show build, test)
+
+Two changes over pgo3, both about work that does nothing for the picture. `show/` holds everything (the build keeps two folders, `claude-wake` with
+`build.py` and `claude-show` with `patch_window.py`, there called `patch_show.py`; `winshot.py` and `wintest.py` belong there too):
+
+* The drawing helpers (`patch_wake.py`, over lean's `GS_FRONTEND.cpp`): every run of draws woke all eight, and a helper with nothing to do spun before it
+  slept. Now a run wakes as many as can work on it, idle ones sleep at once, and strips stopped by the same ring work are passed over instead of
+  tried one by one. The launcher sets strips of 16 rows (`PS2X_GS_BAND_SHIFT=4`, was 3), because a triangle is set up again in every strip it touches.
+  `PS2X_GS_WAKE=0` = waking and spinning as before.
+* The window (`patch_window.py`, over hotgen's `ps2_runtime_fusion.cpp`): it had a 60 Hz clock of its own and drew every picture of the game about twice,
+  while the game makes 30 new ones a second in most places. The two clocks drifted against each other, so some pictures stayed for one VBlank and others for
+  three. Now the window waits for the VBlank copy of the GS thread, draws when the picture is another one, and otherwise only every 200 ms, at a new size or
+  focus, and with the F1 panel open at each input and every 50 ms. `PS2X_SHOW_NEW=0` = as before; `PS2X_PANEL=0` starts without the F1 panel.
+* The copy for the window (`patch_show.py`): all 4 MB of video memory at every VBlank, now only the pages the display circuits read. F9 captures still
+  hold everything. `PS2X_GS_SNAP_ALL=1` = all of it.
+
+Processor cycles per picture against pgo3, both builds twice in turn in one afternoon (`soak/bldab.py`; GI_01_N, FU_17_U, MS_09_U, HE_07_U): 400 instead of
+525 million for all threads together, 24% fewer (17 to 29% per area); vblanks/s the same. The helpers alone give about 16% of it. With the F1 panel off, the old
+and the new window loop in the same program, six areas twice: 7.05 instead of 7.37 cores before the smaller copy, 6.5 with it. 92% of the new pictures stay for
+exactly two VBlanks (81% before), and the time between two of them is off by 2.2 ms on average instead of 6.2.
+
+80 capture checks: same picture. Checked by hand: movies, menus, F1, larger, smaller, minimised and restored window, closing. Random play on the twelve saves,
+200 s each: 0 errors, two short audio underruns on one save, 57.1-60.0 vblanks/s on average per save. The slowest (save 6) repeated with the same input: 59.9, pgo3
+59.5 and 59.9. Tour of every sixth area of both discs with other work running beside it: disc 1 39 of 40 areas
+reached, 0 errors, 0 audio underruns, 59.75 vblanks/s on average; disc 2 26 of 28 (one jump ended in another area, one could not be tried), 0 errors, 0 underruns,
+59.6 on average, IN_00_U at 60. An independent reading of the new waits found no lost wake-up.
+
+The graphics driver has a thread that runs for some 6 ms after every shown picture whatever the program does (`glspin/` shows the same with an empty window),
+so showing fewer pictures is what helps there. `soak/thcost.py` lists cores, kernel share and switches per kind of thread, `soak/drvsample.py`
+samples the driver's thread from outside, `soak/bldabc.py` compares up to four builds in turn.
+
+A source compiled in another folder loses its part of the compiler profile: the names of its local functions contain a hash of the path. `rename.py` puts the
+old mark back into the new object; 97.2% of the recorded code still finds its profile.
+
+Tried and left out: shorter waits in the VU1 worker and the front thread (more work, not less), frame and depth access in whole groups of eight pixels (no
+difference), reading the next pixels ahead (2.5% in the drawing alone; only with a new profile).
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2585,6 +2622,10 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
 | `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build); nor does animating one (nomodel2) |
+| `PS2X_GS_WAKE` | Every run of draws wakes all drawing helpers, and they spin before they sleep (show build) |
+| `PS2X_SHOW_NEW` | The window draws on its own 60 Hz clock again (show build) |
+| `PS2X_GS_SNAP_ALL` | `1` = all of video memory copied for the window at every VBlank, as before (show build) |
+| `PS2X_PANEL` | `0` = start without the F1 panel; F1 opens it (show build) |
 | `PS2X_DMA_POOL_AGE` | Seconds until an unused transfer buffer is given back (30); `0` = never, as before (bufage build) |
 | `PS2X_GS_LEAN` | Palettes read from their upload at every load, commands not fetched ahead, the draw state compared at every use again (lean build) |
 | `PS2X_GS_PRESENT_FAST` | The shown picture is read pixel by pixel from a second copy again (presfast build) |
