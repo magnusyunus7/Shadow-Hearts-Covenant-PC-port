@@ -2562,6 +2562,44 @@ old mark back into the new object; 97.2% of the recorded code still finds its pr
 Tried and left out: shorter waits in the VU1 worker and the front thread (more work, not less), frame and depth access in whole groups of eight pixels (no
 difference), reading the next pixels ahead (2.5% in the drawing alone; only with a new profile).
 
+### Less work in every thread and a new compiler profile (pgo4 build, test)
+
+Over show; `pgo4/` holds the patches and the recording:
+
+* Drawing (`triangles/`, over tlsfit's `GS_CPU_BACKEND.cpp`): half of the drawing in the field is triangles with 8-bit textures. `patch_tight.py` begins and ends their
+  rows at the first and last pixel that can be covered (two more on each side before, so a row of four pixels took two groups of eight); an error bound decides when
+  that is safe. `patch_texf.py` reads their filtered texels through a palette of floats. 5-8% fewer cycles in a field capture, no clear difference in battles.
+  `PS2X_GS_TIGHT=0`, `PS2X_GS_TEXF=0` = as before.
+* VU1 (`vu1/patch_swvu.py`, over vu16's `vu_core.cpp`): changed quadwords are listed and written back faster, and only one helper looks for work while the
+  others sleep. `PS2X_VU1_LEAN=0` = as before (1 and 2 = one of the two; 4 = the GS front thread helps, no clear gain, off).
+* GS thread and window (`front/patch_misc.py`, `window/patch_window.py`): the GS thread sleeps when it is out of commands (`PS2X_GS_IDLE_WAIT=0` = asks again and again
+  as before), the shown picture is converted eight pixels at a time (`PS2X_GS_PRESENT_SIMD=0`; `2` = both ways, compared), and a picture that is in the window
+  already is not copied again (`PS2X_SHOW_SAME=0`).
+* Uploads (`front/patch_chain.py`): ring work that directly follows other ring work is done in the same go, so all drawing threads stop once and not at every piece.
+  `PS2X_GS_CHAIN=0` = as before. 4-10% fewer cycles in four of eight battle captures.
+* Three small corrections in show's code after the independent reading (`front/patch_swarm.py`): a newer picture behind a waiting one is looked at next, a source other
+  than the displayed buffer only counts when it stands in for that buffer, and the helpers are woken once instead of once per strip.
+
+The new profile: `build_pgo4.py train`, `train.py A` and `B` (opening movie, loading, eight areas, the menu and the lava bridge, by the game's own clock, 40 minutes), `replay.py`
+(captures, among them a whole field scene, which was missing last time), `merge.py`, `build_pgo4.py use`. 99.8% of the recorded code finds its profile.
+
+Why a changed source lost its profile even with `rename.py`: the linker finds an object's part by the output path that the compiler writes into the object (`/Fo`).
+`triangles/samename.py` takes that record and the name mark from the old object. New objects are compiled with `/pathmap` and always to the same place, so later
+changes only lose the functions that were changed.
+
+Processor cycles per picture against show, both builds three times in turn (`soak/bldabc.py`; GI_01_N, FU_17_U, MS_09_U, HE_07_U): 343 instead of 390 million
+for all threads together, 12% fewer (9 to 20% per area, the 20% partly because other programs were busy during two of show's runs). Drawing threads -14%, VU1 helpers -12%, GS thread and
+window -18%, game thread unchanged. The same patches with the old profile gave 6%.
+
+80 capture checks: same picture. 6600 shown pictures converted both ways: no difference. Random play on the twelve saves, 200 s each: 0 errors, 0 audio
+underruns, 58.8-60.0 vblanks/s on average per save. Two of them were played again with the same input: the PC had gone to standby during one (60.0 in the repeat), and the other
+ran right after that at 55.6 (59.9 in the repeat). Tour of every sixth area, others than for show, and the heaviest ones: disc 1 37 of 40 areas reached, 0 errors, 2 audio
+underruns, 59.0 on average; disc 2 29 of 31, 0 errors, 0 underruns, 59.7. The processor was fully loaded by other work and down to about 2 GHz when it was checked, and single
+areas fell to 38-49 for some seconds; they have not been tried again on a quiet PC.
+
+`fuzz/` draws the same random triangles with two versions of the CPU backend and compares all of video memory: 1.95 million triangles, no difference, three errors planted
+on purpose found within seconds. A direct test of the narrower rows on 423 million left-out pixels: none should have been drawn. Not covered: threads, sprites, lines.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2622,6 +2660,13 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_CMD_POOL` | A new heap block for every queued drawing command again (cmdpool build) |
 | `PS2X_GS_DEBUG_HISTORY` | Set to `1` (not `0`): the GS history of the debug panel is recorded again (cmdpool build) |
 | `PS2X_MODEL_GUARD` | A search in a model that is not loaded never ends again (nomodel build); nor does animating one (nomodel2) |
+| `PS2X_GS_TIGHT` | Triangle rows two pixels wider on each side again (pgo4 build) |
+| `PS2X_GS_TEXF` | Filtered 8-bit texels read as before instead of through a palette of floats (pgo4 build) |
+| `PS2X_VU1_LEAN` | `0` = old lists of changed quadwords, every VU1 helper looks for work (pgo4 build) |
+| `PS2X_GS_IDLE_WAIT` | The GS thread asks for commands again and again instead of sleeping (pgo4 build) |
+| `PS2X_GS_PRESENT_SIMD` | Shown picture converted by the CPU backend again; `2` = both ways, compared (pgo4 build) |
+| `PS2X_SHOW_SAME` | An unchanged picture is copied and compared again (pgo4 build) |
+| `PS2X_GS_CHAIN` | Uploads that follow each other done one at a time again (pgo4 build) |
 | `PS2X_GS_WAKE` | Every run of draws wakes all drawing helpers, and they spin before they sleep (show build) |
 | `PS2X_SHOW_NEW` | The window draws on its own 60 Hz clock again (show build) |
 | `PS2X_GS_SNAP_ALL` | `1` = all of video memory copied for the window at every VBlank, as before (show build) |
