@@ -2600,6 +2600,34 @@ areas fell to 38-49 for some seconds; they have not been tried again on a quiet 
 `fuzz/` draws the same random triangles with two versions of the CPU backend and compares all of video memory: 1.95 million triangles, no difference, three errors planted
 on purpose found within seconds. A direct test of the narrower rows on 423 million left-out pixels: none should have been drawn. Not covered: threads, sprites, lines.
 
+### Draws past the edge of a buffer, and uploads that do not wait (edge build, test)
+
+Over pgo4; `edge/` holds the patches. Order for `GS_FRONTEND.cpp` (from pgo4's): `patch_race`, `patch_skip`, `patch_align`, `patch_adapt`, `patch_default`, `patch_edge`; for
+`GS_CPU_BACKEND.cpp`: `patch_rowsprite`, `patch_rowscale`, `patch_rowmode`, `patch_default`, `patch_upload`. Built with `pgo4/build_pgo4.py use name=edge cpu=... front=...`.
+
+* A mistake in the order of drawing (`patch_race.py`): columns past the width of a buffer continue in the memory of the rows below (`PixelStorageTraits::PageId`), which another
+  drawing thread draws. The pages a draw, texture or upload reaches there were not counted, so nobody waited for them. A list of draws made for it came out wrong in 290 of 300
+  tries before and in none of 200 now. In 20 captures no upload does this and about 0.1% of the draws match the rule; no wrong picture in the game is known to come from it.
+  `PS2X_GS_REACH=0` = as before (it also turns off `PS2X_GS_ALIGN`, which relies on it). A single draw that reaches past the width and overlaps itself is still open.
+* The exact right edge (`patch_edge.py`): a sprite does not draw the column of its right edge, so one that ends at the width of the buffer does not reach past it. With the margin of
+  one pixel, all drawing threads stopped two to three times as often as in pgo4 (save 20). `PS2X_GS_EDGE=0` = with the margin.
+* Large uploads (`patch_upload.py`, `latepool.inc`): an upload of 16,384 pixels or more woke seven threads and returned when all seven had reported back, also when the rows were long
+  written; a thread without a turn on a busy PC held up all drawing. Now it returns when all rows are written, and a late thread finds nothing left to take. Time per
+  upload in replays with twelve busy threads beside them: about half (69 -> 37, 70 -> 35, 125 -> 52, 77 -> 27 microseconds); little difference on a quiet PC.
+  `check/stress.cpp`: 1.2 million jobs with random delays, every byte compared, no mistake. `PS2X_GS_UPLOAD_LATE=0` = as before.
+* Full-screen copies whose rows are their own rows need no stop of the drawing threads (`patch_align.py`, `PS2X_GS_ALIGN=0`), and blends of weight 0 (the game's fade when nothing is
+  faded) are left out (`patch_skip.py`, `PS2X_GS_SKIP_NOTHING=0`).
+
+Tried and off: full-screen sprites drawn by the drawing threads instead of the graphics chip while drawing is behind (`patch_rowsprite.py`, `patch_rowscale.py`, `patch_adapt.py`;
+`PS2X_GS_ROW_SPRITE=1`, `2` = always). In nine recorded scenes of heavy boss moves it was faster, up to 22% flat out, but in a real battle the game got slower: save 20 with the same
+input ran at 58.6 and 57.9 vblanks/s (lowest 35) with it, 59.8 without it and 59.9 on pgo4. The scenes are shorter than a third of a second and had the processor to themselves.
+
+80 capture checks: same picture. The lists of draws past the width: 800 of 800 runs right. 140 random lists of sprites, 80 of them with sprites that end exactly at the width of
+the buffer or one pixel past it: same as one thread. Random play, 200 s each, on six saves of both discs (6, 10, 14 and three of disc 2): 0 errors, 0 audio underruns, 60.0 vblanks/s on
+average on every one, never below 58.9. Tour of 25 areas: disc 1 14 of 14 reached, 59.95 on average, disc 2 11 of 11, 59.5 on average (FU_17_A ran at 53 for some seconds), 0 errors
+and 0 underruns on both. Speed at normal load is that of pgo4 (save 24 in turns: 60.0 on both); the cycles per picture were not compared in the game, and the gain of the
+uploads on a busy PC is only measured in replays.
+
 ### Disc 1 soak test
 
 `soak/soak.ps1` copies a memory card, puts one of the user's saves in it, loads it and presses random buttons
@@ -2667,6 +2695,12 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_PRESENT_SIMD` | Shown picture converted by the CPU backend again; `2` = both ways, compared (pgo4 build) |
 | `PS2X_SHOW_SAME` | An unchanged picture is copied and compared again (pgo4 build) |
 | `PS2X_GS_CHAIN` | Uploads that follow each other done one at a time again (pgo4 build) |
+| `PS2X_GS_REACH` | Draws past the width of a buffer are not waited for again; also turns off `PS2X_GS_ALIGN` (edge build) |
+| `PS2X_GS_EDGE` | A sprite that ends at the width of its buffer counts as reaching past it (edge build) |
+| `PS2X_GS_UPLOAD_LATE` | A large upload returns when all its threads have reported back again (edge build) |
+| `PS2X_GS_ALIGN` | Full-screen copies stop all drawing threads again (edge build) |
+| `PS2X_GS_SKIP_NOTHING` | Blends of weight 0 are drawn again (edge build) |
+| `PS2X_GS_ROW_SPRITE` | Set to `1` (not `0`): full-screen sprites by the drawing threads while drawing is behind; `2` = always (edge build) |
 | `PS2X_GS_WAKE` | Every run of draws wakes all drawing helpers, and they spin before they sleep (show build) |
 | `PS2X_SHOW_NEW` | The window draws on its own 60 Hz clock again (show build) |
 | `PS2X_GS_SNAP_ALL` | `1` = all of video memory copied for the window at every VBlank, as before (show build) |
