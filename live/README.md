@@ -2618,15 +2618,42 @@ Over pgo4; `edge/` holds the patches. Order for `GS_FRONTEND.cpp` (from pgo4's):
 * Full-screen copies whose rows are their own rows need no stop of the drawing threads (`patch_align.py`, `PS2X_GS_ALIGN=0`), and blends of weight 0 (the game's fade when nothing is
   faded) are left out (`patch_skip.py`, `PS2X_GS_SKIP_NOTHING=0`).
 
-Tried and off: full-screen sprites drawn by the drawing threads instead of the graphics chip while drawing is behind (`patch_rowsprite.py`, `patch_rowscale.py`, `patch_adapt.py`;
-`PS2X_GS_ROW_SPRITE=1`, `2` = always). In nine recorded scenes of heavy boss moves it was faster, up to 22% flat out, but in a real battle the game got slower: save 20 with the same
-input ran at 58.6 and 57.9 vblanks/s (lowest 35) with it, 59.8 without it and 59.9 on pgo4. The scenes are shorter than a third of a second and had the processor to themselves.
+Off in this build: full-screen sprites drawn by the drawing threads instead of the graphics chip while drawing is behind (`patch_rowsprite.py`, `patch_rowscale.py`,
+`patch_adapt.py`; `PS2X_GS_ROW_SPRITE=1`, `2` = always). Save 20 ran at 58.6 and 57.9 vblanks/s with it and at 59.8 without it, but that was measured before `patch_edge.py`, when
+every such sprite stopped all drawing threads. With `patch_edge.py` it is faster and on; see the next section.
 
 80 capture checks: same picture. The lists of draws past the width: 800 of 800 runs right. 140 random lists of sprites, 80 of them with sprites that end exactly at the width of
 the buffer or one pixel past it: same as one thread. Random play, 200 s each, on six saves of both discs (6, 10, 14 and three of disc 2): 0 errors, 0 audio underruns, 60.0 vblanks/s on
 average on every one, never below 58.9. Tour of 25 areas: disc 1 14 of 14 reached, 59.95 on average, disc 2 11 of 11, 59.5 on average (FU_17_A ran at 53 for some seconds), 0 errors
 and 0 underruns on both. Speed at normal load is that of pgo4 (save 24 in turns: 60.0 on both); the cycles per picture were not compared in the game, and the gain of the
 uploads on a busy PC is only measured in replays.
+
+### Boss moves by the drawing threads, and a cheaper command queue (queue build, test)
+
+Over edge; `queue/` holds the patches. `GS_FRONTEND.cpp`: `patch_queue.py`; `GS_CPU_BACKEND.cpp`: `patch_rowon.py`. Built with `pgo4/build_pgo4.py use name=queue cpu=... front=...`.
+
+* Full-screen effects of heavy boss moves (`patch_rowon.py`): while drawing is more than 25 ms behind, the drawing threads draw them instead of the graphics chip, and nothing has to be
+  copied to the chip and back. At other times nothing changes. Final boss, switched on and off every second inside the same fight (`patch_rowab.py`, `check/abpair.py`, three fights):
+  7.5% more pictures per second in the slow stretches, faster in 16 of 21 comparisons (neighbouring ones share a turn). Recorded battles, played back twice each
+  way at game speed: 16 and 34 of about 480 VBlanks late instead of 136 and 144 on save 20, 20 and 24 instead of 36 and 53 on save 24, same video memory. In the game these two saves ran at 60 with and without it. `PS2X_GS_ROW_SPRITE=0` = off.
+* The command queue between the GIF thread and the GS thread (`patch_queue.py`) is a list of reused blocks of 16 commands (was one heap block per command, a cache miss each), a draw is
+  built in its place in the queue, and the counters of the start-up log lines stop once the lines are written. Processor cycles in the game against edge, in turns in two areas
+  (GI_01_N, FU_17_U): GIF thread 3.8% +-0.5 fewer, whole game 1.0% +-0.3 fewer. `PS2X_GS_FRONT_LEAN=0` = off (blocks of one command, not exactly the old code).
+* `record/`: `patch_record.py` writes the drawing commands of a running game with their times to a file (`PS2X_GS_RECORD=<file>`, `PS2X_GS_RECORD_AT` and `PS2X_GS_RECORD_SECS` in seconds; about
+  100 MB per second), `recbench.cpp` plays them back flat out or at game speed and compares the video memory with that of the game.
+  Set `PS2X_GS_BAND_SHIFT=4` before it starts, as the launchers do: its own default comes too late and triangles are missing.
+* What still limits the thunder move of the final boss: drawing, with all eight processor cores busy. A slow picture has about three times the draws and four times the palette loads of
+  the others; the largest part, about a third, is large glow triangles with 4-bit textures, already at 10.6 cycles per pixel. No single saving of 5% was found.
+* `check/boss.sh` walks from a save into the final boss fight. `check/qtest.cpp` tests the queue alone: 5.4 million commands from up to three threads, all in order, no leak; 11 of 11 planted
+  mistakes are found.
+
+80 capture checks: same picture, also with every full-screen sprite drawn by the drawing threads. Lists of draws that depend on their order: 1,600 of 1,600 runs right. Three recorded
+battles: same video memory as in the game. 240 random lists of sprites: 239 same as one thread; the one that differs has sprites that read the memory they draw to and never flushes the
+texture cache (TEXFLUSH), as in the builds before. The game always does: in 12.2 million draws of three recordings and 20 captures no such draw came without one, and none
+that depends on the order went to several threads (`check/gsscan.cpp`). Random play on twelve saves of both discs, 200 s each: 0 errors, 0 audio underruns, 59.8-60.0 vblanks/s on average per save, never below 55.7. Tour of 61
+areas with other programs busy beside it: disc 1 36 of 40 reached, 59.8 on average, never below 55, 2 audio underruns; disc 2 18 of 21, 58.8 on average, no underruns; 0 errors on both.
+One story scene (IN_03_U) fell to 27 there while other programs used about nine processor cores. Played again with the same input: mostly 60 with dips to 51-56, with and without the boss
+move change; with ten busy programs beside it 57 on average with the change and 49 without (one run each, the second with somewhat more load).
 
 ### Disc 1 soak test
 
@@ -2700,7 +2727,8 @@ at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_
 | `PS2X_GS_UPLOAD_LATE` | A large upload returns when all its threads have reported back again (edge build) |
 | `PS2X_GS_ALIGN` | Full-screen copies stop all drawing threads again (edge build) |
 | `PS2X_GS_SKIP_NOTHING` | Blends of weight 0 are drawn again (edge build) |
-| `PS2X_GS_ROW_SPRITE` | Set to `1` (not `0`): full-screen sprites by the drawing threads while drawing is behind; `2` = always (edge build) |
+| `PS2X_GS_ROW_SPRITE` | Full-screen sprites always by the graphics chip; `1` = by the drawing threads while drawing is behind (on from the queue build, off in edge); `2` = always |
+| `PS2X_GS_FRONT_LEAN` | Draws are copied into the command queue, one block each (queue build) |
 | `PS2X_GS_WAKE` | Every run of draws wakes all drawing helpers, and they spin before they sleep (show build) |
 | `PS2X_SHOW_NEW` | The window draws on its own 60 Hz clock again (show build) |
 | `PS2X_GS_SNAP_ALL` | `1` = all of video memory copied for the window at every VBlank, as before (show build) |
