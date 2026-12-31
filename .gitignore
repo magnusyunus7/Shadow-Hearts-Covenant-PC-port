@@ -9,8 +9,13 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/build.py
 !/LICENSE
+!/.github/
 !/docs/
+!/src/
+!/tools/
+!/release/
 !/config/
 !/patches/
 !/scripts/
@@ -37,6 +42,10 @@ SYSTEM.CNF
 *.IRX
 *.irx
 *.elf
+*.ram
+*.map
+*.pgd
+*.pgc
 *.ELF
 sub_*.cpp
 entry_*.cpp

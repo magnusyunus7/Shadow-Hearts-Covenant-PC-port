@@ -1,50 +1,71 @@
-# Shadow Hearts: Covenant — native PC port (work in progress)
+# Shadow Hearts: Covenant - PC port (beta)
 
-An experiment in running **Shadow Hearts: Covenant** (PS2, USA, `SLUS_210.41`) natively on Windows
-by **static recompilation** of the game's MIPS (R5900) code to C++, using
-[PS2Recomp](https://github.com/ran-j/PS2Recomp).
+**Shadow Hearts: Covenant** (PS2, USA) as a native Windows program, made by **static recompilation**:
+the game's own code is translated from your disc to C++ and compiled for the PC. It is not an emulator
+with a disc inside, and there is nothing of the game in this repository.
 
-> **This repository contains no game code or data.** You must own the game and dump your own disc.
-> Everything derived from the disc — the executable, overlays, IRX modules, PKB archives and the
-> recompiled C++ — stays on your machine and is excluded by `.gitignore`.
-
-## Status
+> **You need your own two discs** of the USA version (SLUS-21041) and make the program yourself, with one
+> command. Nothing taken from the discs is included here, and nothing made from them may be passed on:
+> the finished program contains translated game code, so please do not upload or share it.
 
 ![Progress](docs/progress.svg)
 
-The chart is drawn from `docs/status.json` by `scripts/progress.py`. Details of every fix are in
-[`docs/progress.md`](docs/progress.md), and the technical background is in
-[`docs/findings.md`](docs/findings.md).
+The game can be played from the first scene to the ending on both discs. What works, what does not and what
+was fixed is in [docs/progress.md](docs/progress.md).
 
-## Repository layout
+## Make your own copy
 
-```
-config/            PS2Recomp configs (main executable, extra entries, 3 overlays)
-patches/           Patch for PS2Recomp (base commit e563698): runtime + IOP fixes and the
-                   Shadow Hearts game override
-scripts/           Pipeline scripts (Python 3; `pip install rabbitizer`)
-scripts/research/  One-off analysis helpers kept for reference
-docs/              Findings and progress log
-live/              Sources of the hand-linked playable build (Vulkan GS, VU1 thread and
-                   translation, battle fixes); see live/README.md
-screenshots/
-```
+You need Windows 10 or 11 (64-bit), 8 GB of memory, about 4 GB of free disk space (besides the images of your discs) and some patience:
+the build takes about 3 to 4 hours on a laptop with 8 GB, less with more memory.
 
-## Building (outline)
+1. Install, all free:
+   - [Python 3.11 or newer](https://www.python.org/downloads/windows/)
+   - [Git](https://git-scm.com/download/win)
+   - [CMake](https://cmake.org/download/)
+   - [Visual Studio Build Tools 2022](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**
+2. Make an ISO image of each of your two discs (for example with ImgBurn: *Create image file from disc*).
+3. In PowerShell:
 
-Full step-by-step notes are in `docs/build.md`. In short:
+   ```powershell
+   git clone https://github.com/magnusyunus7/Shadow-Hearts-Covenant-PC-port.git
+   cd Shadow-Hearts-Covenant-PC-port
+   py build.py --disc1 "D:\covenant disc 1.iso" --disc2 "D:\covenant disc 2.iso"
+   ```
 
-1. Dump your disc to an ISO and extract its files.
-2. `scripts/main2elf.py` → re-sectioned `MAIN.elf`; `scripts/addctors.py` → constructor entry points.
-3. `scripts/ovl2elf.py` for `OPENING.BIN`, `FIELD.BIN` and `BATTLE.BIN`, then `scripts/ovlentries.py`.
-4. Clone PS2Recomp at commit `e563698` and `git apply patches/ps2recomp-e563698-shadow-hearts.patch`.
-5. Run `ps2_analyzer` and `ps2_recomp` with the configs in `config/`.
-6. `scripts/ovlbank.py` turns each overlay output (and the extra main entries, name `ZMAIN`,
-   argument `-`) into `zz_ovl_*` files in `ps2xRuntime/src/runner/`.
-7. Build `ps2EntryRunner` (MSVC **Release**, unity batch 8, `/m:1` on 8 GB RAM; see `docs/build.md`).
-8. Run with `PS2X_CD_IMAGE=<your iso>`. Optional diagnostics are listed in `docs/build.md`.
+4. The finished game is in `out\SHC-<version>`. Start `SHC-Launcher.exe` there. You can move that folder
+   anywhere; the images must stay on the PC.
 
-## License
+The build checks first whether everything is there and says what is missing. If it stops, start the same command
+again: finished steps are skipped. More in [docs/building.md](docs/building.md).
 
-The patch modifies PS2Recomp, which is GPL-3.0; this repository is GPL-3.0 as well (see `LICENSE`).
-Shadow Hearts is © its respective owners. This project is not affiliated with or endorsed by them.
+## Play
+
+Best with a controller (Xbox, DualShock 4, DualSense). Keys, disc change, saves and known problems are in the
+[player guide](release/README.txt).
+
+A processor with at least 6 fast cores and AVX2 is recommended. Measured on a Ryzen 7 5800H, of 60 pictures per
+second: 8 cores 60, 6 cores 58 to 59, 4 cores about 57 on average with dips below 40 in fights. A special graphics
+card is not needed, only a driver with Vulkan.
+
+## Something went wrong?
+
+Press **Make report file** in the launcher and open an [issue](../../issues/new/choose) with the zip. It holds logs and
+settings without your user name. **Never attach disc images, files from the discs, or files from the folder `captures`.**
+
+## What is where
+
+| Folder | Content |
+|---|---|
+| `build.py` | the one command |
+| `src/` | the hand-written part: graphics, vector unit, sound processor, system functions, window |
+| `tools/` | the translators for the game code, the vector unit programs and the sound driver |
+| `config/`, `patches/` | settings and patch for [PS2Recomp](https://github.com/ran-j/PS2Recomp) |
+| `release/` | launcher, player guide, package script, notices |
+| `docs/` | findings about the game, progress, build guide |
+| `live/`, `scripts/` | the diary of the work: every experiment with its sources and numbers (not needed to build) |
+
+## Licence
+
+GPL-3.0, like PS2Recomp, on which this is built (see `LICENSE`). Other software used is listed in
+[release/THIRD-PARTY-NOTICES.txt](release/THIRD-PARTY-NOTICES.txt).
+Shadow Hearts is the property of its owners. This is an unofficial fan project, not made or approved by them.

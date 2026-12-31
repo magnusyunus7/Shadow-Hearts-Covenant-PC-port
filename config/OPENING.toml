@@ -1,0 +1,19 @@
+# What the recompiler has to know about OPENING.BIN: addresses only. tools/recomp/make_game.py makes the
+# configuration file of PS2Recomp from it and reads the targets of the jump tables from the disc file.
+
+stubs = []
+
+# Functions that are only reached through pointers or from another program file, so that the
+# recompiler does not find them (name@address)
+entry_points = [
+  "ovl_entry_00462FA0@0x00462FA0", "ovl_entry_004631A0@0x004631A0", "ovl_entry_00468C60@0x00468C60",
+  "ovl_entry_00468E30@0x00468E30", "ovl_entry_00468E80@0x00468E80", "ovl_entry_00469800@0x00469800",
+  "ovl_entry_00469880@0x00469880", "ovl_entry_0046A970@0x0046A970", "ovl_entry_0046AA20@0x0046AA20",
+  "ovl_entry_0046C050@0x0046C050", "ovl_entry_0046C1F0@0x0046C1F0", "ovl_entry_0046C410@0x0046C410",
+  "ovl_entry_0046C4E0@0x0046C4E0", "ovl_entry_0046C650@0x0046C650",
+]
+
+# Jump tables: address = number of targets
+[jump_tables]
+0x46c9f0 = 9
+0x46caa0 = 8

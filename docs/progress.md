@@ -291,8 +291,38 @@ GS thread waited less, but the total time did not change (the integrated GPU sha
 power with the CPU), so it is not part of the build. One freeze at the start of a battle was
 seen once in this test (all game threads waiting, sound still running) and did not happen again.
 
-## Next
+## Milestone 15 — played to the end (2026-12-18)
 
-* Speed up battles further: the GS thread's own drawing and the VU1 worker are the limits.
-* Find the cause of the rare freeze at the start of a battle if it comes back.
-* Address remaining oversized generated functions and unresolved jump tables.
+The game was played by hand from the first scene to the ending on both discs, with a test aid that
+refills HP, MP and SP in battles switched on; the released program does not have it. Freezes met on the way were traced and fixed: at
+the entrance of the Graveyard, in a town, at music changes, after the final boss and when an area looked for a model that was not
+loaded. Since then the game also plays by itself: random input from many saves, and a tour of all 361 areas of disc 1 and 167 of
+disc 2.
+
+Between milestones 14 and 15 most of the work went into speed. Fights that ran at 16 to 28 of 60 now mostly run at 55 to 60. What helped
+and what did not is in [dev/performance.md](dev/performance.md); every single step is in [../live/README.md](../live/README.md).
+
+## Milestone 16 — first release, buildable from your own discs (2026-12-31)
+
+One command, `build.py`, now makes the whole program from two disc images: it translates the game code, 55 programs of the
+vector unit and the sound driver, compiles about 1,100 files and packs the finished folder. Before, the program was linked by hand from
+parts of many experiments. The complete hand-written source is in `src/`, the test and measuring tools are in `tools/dev/`, and what is known
+about the game and the port is in [dev/](dev/README.md).
+
+New for players: a launcher that finds the disc images, sets the options and makes a report file; picture in 4:3, full screen with F11;
+notices of all used software. Two faults were fixed: a frozen picture with music going on when an object was deleted at the wrong
+moment of a battle, and a missing entry for figures that carry a light.
+
+Tests of the build made by that command (2026-12-31, Ryzen 7 5800H): random play on ten saves of both discs, 200 s each, 59.9 to 60.0
+VBlanks per second on average per save, never below 57.7; five and a half minutes of the final boss, Fearsome Thunder and Final Revelation among its moves, 59.4 on average, 46.8 at the lowest; a
+tour of 45 areas of both discs, all reached, 60.0 on average. No errors and no gaps in the sound. A second clone made the same 7,473 translated files, byte for byte.
+
+One old fault went away with it: 31 of the largest game functions, mostly for battles, had been compiled on 27 November and never again. They still
+rounded numbers where the console cuts them off. All builds linked by hand had this.
+
+## Known limits
+
+* The heaviest boss moves drop to about 40 of 60 for some seconds, also on a fast processor. Four cores are not enough for every fight.
+* Only the USA version works.
+* Tested on one PC with an AMD processor and graphics chip, and by one tester on another PC.
+* Side quests and shops have been played less than the main story.

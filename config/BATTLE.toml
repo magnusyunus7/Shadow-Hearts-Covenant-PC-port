@@ -1,0 +1,40 @@
+# What the recompiler has to know about BATTLE.BIN: addresses only. tools/recomp/make_game.py makes the
+# configuration file of PS2Recomp from it and reads the targets of the jump tables from the disc file.
+
+stubs = []
+
+# Functions that are only reached through pointers or from another program file, so that the
+# recompiler does not find them (name@address)
+entry_points = [
+  "ovl_entry_0045EB00@0x0045EB00", "ovl_entry_0049CE90@0x0049CE90", "ovl_entry_004C9B80@0x004C9B80",
+  "ovl_entry_004FF080@0x004FF080", "ovl_entry_0057F010@0x0057F010", "ovl_entry_0057F280@0x0057F280",
+  "ovl_entry_0057F310@0x0057F310", "ovl_entry_0058CC00@0x0058CC00", "ovl_entry_005922F0@0x005922F0",
+  "ovl_entry_00592390@0x00592390", "ovl_entry_005CADB0@0x005CADB0", "ovl_entry_005CDA20@0x005CDA20",
+  "ovl_entry_005CF590@0x005CF590", "ovl_entry_005CF5A0@0x005CF5A0", "ovl_entry_005CF5B0@0x005CF5B0",
+  "ovl_entry_005CF5C0@0x005CF5C0", "ovl_entry_005CF5D0@0x005CF5D0", "ovl_entry_005CF5E0@0x005CF5E0",
+  "ovl_entry_005CF5F0@0x005CF5F0", "ovl_entry_005CF600@0x005CF600", "ovl_entry_005CF610@0x005CF610",
+  "sceCccSetTable@0x005CF620", "ovl_entry_00625DA0@0x00625DA0", "ovl_entry_0062F0A0@0x0062F0A0",
+  "ovl_entry_0062FC80@0x0062FC80", "ovl_entry_0062FFF0@0x0062FFF0", "ovl_entry_006308D0@0x006308D0",
+  "ovl_entry_00630CA0@0x00630CA0", "ovl_entry_00631360@0x00631360", "ovl_entry_006313D0@0x006313D0",
+  "ovl_entry_00631480@0x00631480", "ovl_entry_00632770@0x00632770", "ovl_entry_00632D20@0x00632D20",
+  "ovl_entry_006330D0@0x006330D0", "ovl_entry_00633530@0x00633530", "ovl_entry_006335F0@0x006335F0",
+  "ovl_entry_00633620@0x00633620", "ovl_entry_006E7C80@0x006E7C80", "ovl_entry_006E7F00@0x006E7F00",
+  "ovl_entry_006E8250@0x006E8250",
+]
+
+# Jump tables: address = number of targets
+[jump_tables]
+0x6e4910 = 6
+0x6e4f90 = 55
+0x6e5950 = 8
+0x6e58f0 = 11
+0x6e6230 = 38
+0x6e6340 = 10
+0x6e6a00 = 6
+0x6e6a40 = 6
+0x6e6a20 = 6
+0x6e6a80 = 6
+0x6e6a60 = 6
+0x6e6ae0 = 56
+0x6e7670 = 14
+0x6e7b10 = 83

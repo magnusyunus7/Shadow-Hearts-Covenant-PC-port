@@ -2683,6 +2683,19 @@ game, 1 not tried (the game stayed in a scene twice), no error, 58.4 vblanks/s o
 at about 44 with the VU1 thread at 100% and the GS thread at 88%; `PS2X_VU1_PAR_THREADS` 2 / 3 (default) / 5 gave
 42 / 44 / 30 there. A 57-minute disc 2 session played by hand (disc change with Ctrl+F7): no error, 58.7 on average.
 
+### Freeze fix, window for players and the first release (beta2 build)
+
+- `nullcall/`: an object that is deleted while the battle ring hides draw layers 0-10 stayed in the draw list. The next picture
+  called a function at address 0 and the picture froze for good while the music went on. `drawguard.cpp` takes such objects
+  out of the lists (`PS2X_DRAW_GUARD=0` = as before, `PS2X_DRAW_GUARD_TEST=<frame>` provokes the fault in the final boss fight).
+- `lantern2/`: the entry at `0x514320` (figure that carries a light) had been lost since the thunk-entry build. `entrycheck.py`
+  compares every address in the function tables with the entries of the source that is really linked.
+- `player/`: picture always 4:3, F11 = full screen, window size chosen for the screen, a line on the picture when the game asks for
+  the other disc.
+
+This was the last build linked by hand. From here on `build.py` in the main folder makes the whole program, with the sources in `src/`
+and the translators in `tools/`; this folder stays as the diary. The way it was built at first is in `first-build/`.
+
 ## Off switches
 
 | Variable | Effect when set to `0` |

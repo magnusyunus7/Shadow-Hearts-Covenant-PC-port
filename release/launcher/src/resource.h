@@ -1,0 +1,22 @@
+#pragma once
+#define IDI_APP 1
+#define IDD_MAIN 100
+#define IDC_PATH1 1001
+#define IDC_PATH2 1002
+#define IDC_BROWSE1 1003
+#define IDC_BROWSE2 1004
+#define IDC_STATE1 1005
+#define IDC_STATE2 1006
+#define IDC_FULLSCREEN 1007
+#define IDC_THREADS 1008
+#define IDC_PLAY1 1009
+#define IDC_PLAY2 1010
+#define IDC_SAVES 1011
+#define IDC_LOGS 1012
+#define IDC_STATUS 1013
+#define IDC_PROGRESS 1014
+#define IDC_COPY 1015
+#define IDC_REPORT 1016
+#ifndef IDC_STATIC
+#define IDC_STATIC -1
+#endif

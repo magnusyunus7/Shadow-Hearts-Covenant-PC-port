@@ -1,0 +1,33 @@
+# Loads the last save (made at the save point before the final boss, disc 2), walks into the fight and keeps attacking (about 5 minutes).
+wait 15000
+repeat 8 start 400 1500
+cross 400 3000
+cross 400 3000
+up 400 1000
+cross 400 15000
+cross 400 5000
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+up 1800 200
+cross 100 900
+repeat 260 cross 100 900

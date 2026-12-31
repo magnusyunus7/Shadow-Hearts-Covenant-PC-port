@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "milestones": [
     {"name": "Boots (disclaimer + title logo)", "state": "done"},
     {"name": "Pre-room story movie", "state": "done", "note": "picture and playback verified"},
@@ -11,7 +11,8 @@
     {"name": "Save and load (memory card)", "state": "done", "note": "saved and reloaded at Apoina Tower"},
     {"name": "Later field areas", "state": "done", "note": "automatic test of 528 areas on both discs"},
     {"name": "Disc 2", "state": "done", "note": "disc change with Ctrl+F7; played through to the end"},
-    {"name": "Ending", "state": "done", "note": "final boss beaten, ending watched and game saved"}
+    {"name": "Ending", "state": "done", "note": "final boss beaten, ending watched and game saved"},
+    {"name": "First release", "state": "done", "note": "one command builds the game from your own two discs"}
   ],
   "systems": [
     {"name": "Game code (recompiled)", "state": "done", "note": "main + 3 overlays + ZMAIN bank"},

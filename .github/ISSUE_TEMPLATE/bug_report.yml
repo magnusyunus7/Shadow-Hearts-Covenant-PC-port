@@ -1,0 +1,38 @@
+name: Something went wrong in the game
+description: Crash, freeze, wrong picture, wrong sound, slow place
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please make the report file first: start SHC-Launcher.exe and click **Make report file**. It puts one zip into the folder `logs`, without your user name.
+        Never attach disc images, files copied from the discs, or the files from the folder `captures`.
+  - type: input
+    id: version
+    attributes: {label: Version, description: "Title of the launcher window, for example beta 1"}
+    validations: {required: true}
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem?
+      options: [The game closed by itself, The game froze, Wrong picture, Wrong sound or music, Slow, Controller, Launcher or start, Something else]
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: What happened?, description: "What did you do just before, and what did you see or hear? If it froze: did the music go on?"}
+    validations: {required: true}
+  - type: input
+    id: where
+    attributes: {label: Where in the game?, description: "Disc, place, and for a fight the enemy and the move"}
+    validations: {required: true}
+  - type: dropdown
+    id: again
+    attributes: {label: Does it happen again?, options: ["Yes, every time", Sometimes, Only once, Not tried]}
+    validations: {required: true}
+  - type: input
+    id: pc
+    attributes: {label: Your PC, description: "Processor, graphics card, memory, Windows version"}
+    validations: {required: true}
+  - type: textarea
+    id: file
+    attributes: {label: Report file and pictures, description: "Drop the zip from the folder logs here, and a screenshot or a photo if the picture is wrong"}

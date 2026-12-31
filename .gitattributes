@@ -1,4 +1,10 @@
 * text=auto
 *.py text eol=lf
-*.patch text eol=lf
 *.png binary
+*.cmd text eol=crlf
+# the player guide is read with Notepad
+/release/README.txt text eol=crlf
+/release/THIRD-PARTY-NOTICES.txt text eol=crlf
+/live/**/*.patch text eol=lf
+# git apply refuses this patch when its line ends change
+/patches/*.patch -text

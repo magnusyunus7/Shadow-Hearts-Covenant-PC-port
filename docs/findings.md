@@ -31,7 +31,7 @@ get merged unless listed as entry points (`addctors.py`).
   (`ps2_overlay_banks.h`).
 * 231 main-executable functions are called **only from overlays**, so the analyzer merged them into
   their predecessors. They are recompiled separately as the always-on `ZMAIN` bank
-  (`config/main_extra_entries.txt`).
+  (`live/first-build/config/main_extra_entries.txt`, now `config/main_entries.toml`).
 
 ## Disc / file system
 

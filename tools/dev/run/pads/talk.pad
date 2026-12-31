@@ -1,0 +1,9 @@
+# Loads the last save, then only presses X: goes through the talk of a story scene (about 4 minutes).
+wait 15000
+repeat 8 start 400 1500
+cross 400 3000
+cross 400 3000
+up 400 1000
+cross 400 15000
+cross 400 6000
+repeat 90 cross 100 2400
